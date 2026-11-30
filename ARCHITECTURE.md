@@ -30,6 +30,8 @@
 | Claude via CLI | `claude -p` subprocesses started by the app | reasoning steps below; claude.ai connectors (Gmail) load here |
 | Claude cloud surfaces | Cowork / Claude Code sessions | read the exported folder; may edit `todo/todo.json` |
 
+To-do ticks are not a reasoning step: `todo_ingest.on_page` maps `todo.<id>.done|today|misread` fields to list operations deterministically.
+
 ## Reasoning steps
 Each is a function the app calls through `llm.run_claude` with a JSON schema; nothing is stored until the output validates.
 
@@ -38,7 +40,7 @@ Each is a function the app calls through `llm.run_claude` with a JSON schema; no
 | Gmail fetch | `sources/adapters.py` | inbox query via the claude.ai Gmail connector (read-only tools) | actionable threads with ids |
 | Briefing text | `compose.plan_briefing` | cited evidence pool (sources, carried handwriting) | at-a-glance, priorities, AI work, open decisions, each with evidence ids and origin |
 | Page extraction | `ingest._llm_extract` | annotated + pristine page images, field manifest, prior answers | field states/values, drawings, interpretation |
-| `todo_propose` (planned, M2) | — | transcribed write-in lines + section list | `[{text, section_id}]` |
+| `todo_propose` | `todo_ingest._llm_propose` (prompt + schema in `templates/prompts.yaml`) | transcribed write-in lines + the area's section list | `[{text, section_id}]`; cached per (page revision, prompt id, prompt version) in `todo_proposal` |
 | `day_summary` (planned, M5) | — | effective observations + to-do events for a date | `{summary, carried, wins}` |
 
 ## How the daily pilot uses it

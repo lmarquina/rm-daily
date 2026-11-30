@@ -31,5 +31,6 @@ The test suite (`uv run pytest -q`) uses a fake cloud and a fake extractor. It c
 
 ## To-do loop (in progress)
 
-- Done: the to-do file model (`todo.py`) with rev-checked saves, idempotent operations, carry-over and today's list, plus `rm-daily todo` commands. Not yet printed on the tablet.
-- Next: morning to-do sheet, 15:00 check-in, and a to-do page in the evening workbook.
+- Done: the to-do file model (`todo.py`) with rev-checked saves, idempotent operations, carry-over and today's list, plus `rm-daily todo` commands.
+- Built and tested against a fake cloud: the morning to-do sheet (today on page 1, everything else on page 2, write-in lines), deterministic tick ingestion, `todo_propose` for written-in items, briefing priorities from today's list. Real-tablet round trip pending.
+- Next: 15:00 check-in sheet, and a to-do page in the evening workbook.
