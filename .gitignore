@@ -1,0 +1,12 @@
+.venv/
+var/
+bin/rmapi
+Daily/
+Daily-Test/
+__pycache__/
+*.pyc
+.pytest_cache/
+# personal working logs (handwriting quotes, private notes)
+notes/
+# live config (personal paths); copy config/workspace.example.yaml
+config/workspace.yaml

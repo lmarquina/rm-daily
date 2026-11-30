@@ -1,0 +1,45 @@
+[project]
+name = "rm-daily"
+version = "0.1.0"
+description = "reMarkable daily briefing and reflection pilot"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "jinja2>=3.1.6",
+    "keyring>=25.7.0",
+    "pillow>=13.0.0",
+    "pydantic>=2.14.4",
+    "pymupdf>=1.24",
+    "pypdfium2>=5.15.2",
+    "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
+    "reportlab>=5.1.2",
+    "rmscene==0.8.0",
+    "tzdata>=2026.6",
+    "uvicorn>=0.55.0",
+]
+
+[project.scripts]
+rm-daily = "rmdaily.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.11,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "rmdaily"
+
+[dependency-groups]
+dev = [
+    "fonttools>=4.69.1",
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.uv]
+# rmscene 0.8.0 pins packaging<24 only for version parsing; newer packaging is API-compatible.
+override-dependencies = ["packaging>=24"]
