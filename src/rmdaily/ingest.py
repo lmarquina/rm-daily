@@ -259,6 +259,7 @@ def _save_extraction(con, cfg, art, pr, fields, data, extractor, prior):
             st = f["state"]
             if st == "blank" and prior.get(pid, {}).get("state") in ("answered", "checked"):
                 st = "erased"
+                f["state"] = st  # memory derivation must see the effective state, not the raw "blank"
             needs = st in ("unreadable", "unknown") or leg in ("partial", "poor") or bool(f.get("uncertain_spans")) \
                 or (ftype.get(pid, {}).get("input_type") in CONSEQUENTIAL and leg != "clear" and st != "unchecked")
             if st == "unknown" and not (f.get("transcription") or "").strip() and any(x.get("is_drawing") for x in data.get("extra_ink") or []):
@@ -303,8 +304,9 @@ def derive_memory(con, cfg, art, obs_ids: dict, data: dict):
 
     for pid, f in by.items():
         st, txt, val = f["state"], (f.get("transcription") or "").strip(), f.get("value")
-        if st not in ("answered", "checked", "unchecked"):
-            continue
+        printed_task = pid.startswith("task.") or pid == "briefing.top_task_done"
+        if st not in ("answered", "checked", "unchecked") and not (printed_task and st == "erased"):
+            continue  # an erased tick on a printed task reopens it (below); other erasures retire the item
         if pid == "morning.intention_primary" and txt:
             add(f"{d}:intention", "intention", txt, "open", pid)
         elif pid == "evening.open_loops":
@@ -318,7 +320,7 @@ def derive_memory(con, cfg, art, obs_ids: dict, data: dict):
                 add(f"{d}:concern", "concern", f"Mine to act on: {v.get('left', '')} | Not mine: {v.get('right', '')}".strip(), "open", pid)
             elif txt:
                 add(f"{d}:concern", "concern", txt, "open", pid)
-        elif pid.startswith("task.") or pid == "briefing.top_task_done":
+        elif printed_task:
             fld = con.execute("SELECT label FROM field WHERE artifact_id=? AND prompt_id=?", (art["id"], pid)).fetchone()
             add(f"{d}:{pid}", "task", fld["label"] if fld else pid, "done" if st == "checked" else "open", pid)
         elif pid in ("morning.energy_rating", "morning.sleep_rating", "evening.mood_rating") and val is not None:
