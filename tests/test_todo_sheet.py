@@ -206,3 +206,18 @@ def test_briefing_priorities_come_from_today_list_and_ticks_apply(tcfg, cloud, e
     extractor.expect(rm, {"todo.td-009.done": {"state": "checked", "value": True}})
     ingest(tcfg, "test", force=True)
     assert load(tcfg).item("td-009").status == "done"
+
+
+def test_thread_shows_sheet_marks_and_additions_only(tcfg, cloud, extractor, proposer):
+    from rmdaily.export import thread_markdown
+
+    a, doc = publish_sheet(tcfg, cloud)
+    rm = cloud.write(doc["id"], 1, F.write_text("x", 60, 500))["rm"]
+    extractor.expect(rm, {"todo.td-001.today": {"state": "checked", "value": True},
+                          "todo.new.personal": {"state": "answered", "transcription": "Water the plants"}})
+    ingest(tcfg, "test", force=True)
+    md = thread_markdown(open_db(tcfg), tcfg, at(D, 9))
+    sheet = md.split("**To-do sheet**", 1)[1].split("\n\n", 1)[0]
+    assert "Draft the workshop agenda — pulled into today" in sheet
+    assert "**Added (personal):** Water the plants" in sheet
+    assert "Send the kickoff notes" not in sheet  # unmarked rows are not listed

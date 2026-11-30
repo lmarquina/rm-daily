@@ -49,8 +49,30 @@ def atomic_write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-THREAD_PART = {"briefing": "Morning", "morning": "Morning", "evening": "Night"}  # other document types fall under "Day"
-THREAD_NAME = {"briefing": "Briefing", "morning": "Morning workbook", "evening": "Evening workbook"}
+THREAD_PART = {"briefing": "Morning", "morning": "Morning", "todo": "Morning", "evening": "Night"}  # other document types fall under "Day"
+THREAD_NAME = {"briefing": "Briefing", "morning": "Morning workbook", "todo": "To-do sheet", "evening": "Evening workbook"}
+TODO_BOX = {"done": "done", "today": "pulled into today", "misread": "marked misread"}
+
+
+def _thread_todo_sheet(con, a: dict, obs: dict) -> list[str]:
+    """A to-do sheet in the thread: only the boxes that were marked, and the lines written in."""
+    out = []
+    for f in con.execute("SELECT prompt_id, label, input_type FROM field WHERE artifact_id=? ORDER BY rowid", (a["id"],)):
+        o = obs.get((a["id"], f["prompt_id"]))
+        if not o:
+            continue
+        parts = f["prompt_id"].split(".")
+        if f["input_type"] == "check" and len(parts) == 3 and o["state"] in ("checked", "erased"):
+            text = (f["label"] or "").split(": ", 1)[-1]
+            what = TODO_BOX.get(parts[2], parts[2]) if o["state"] == "checked" else f"{TODO_BOX.get(parts[2], parts[2])}, then erased"
+            note = " _(corrected by you)_" if o.get("corrected") else (" _(unconfirmed reading)_" if o.get("needs_review") else "")
+            out.append(f"- [{'x' if o['state'] == 'checked' and parts[2] == 'done' else ' '}] {text} — {what}{note}")
+        elif parts[:2] == ["todo", "new"]:
+            lines = _thread_answer(o, f["input_type"])
+            if lines:
+                area = parts[2]
+                out += [f"- **Added ({area}):** {ln}" for ln in lines if ln]
+    return out
 
 
 def _thread_answer(o: dict, input_type: str | None) -> list[str] | None:
@@ -124,6 +146,10 @@ def thread_markdown(con, cfg, now, days: int = 30) -> str:
                     except ValueError:
                         sent = ""
                 out.append(f"**{name}**{sent}")
+                if a["type"] == "todo":
+                    out += _thread_todo_sheet(con, a, obs) or ["- _Nothing marked on it yet._"]
+                    out.append("")
+                    continue
                 wrote = False
                 for f in con.execute("SELECT prompt_id, label, input_type FROM field WHERE artifact_id=? ORDER BY rowid", (a["id"],)):
                     o = obs.get((a["id"], f["prompt_id"]))
