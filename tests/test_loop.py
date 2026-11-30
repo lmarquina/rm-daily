@@ -241,6 +241,31 @@ def test_checkbox_change_updates_task_status(cfg, cloud, extractor):
     assert len(t) == 1 and t[0]["status"] == "open"
 
 
+
+def test_printed_task_keeps_composer_origin(cfg, cloud, extractor):
+    """A printed task's text is Luis's only when it was carried from his handwriting; a model-proposed task stays model_interpretation."""
+    con = open_db(cfg)
+    a, doc = _publish_evening(cfg, cloud, D - timedelta(days=1))
+    lb = manifest_fields(a["pdf"])["evening.open_loops"]["bbox_pt"]
+    rm = cloud.write(doc["id"], 0, F.write_text("water the plants", lb[0] + 14, lb[1] + 24))["rm"]
+    extractor.expect(rm, {"evening.open_loops": {"state": "answered", "transcription": "water the plants"}})
+    ingest(cfg, "test", force=True)
+    b = generate(cfg, "test", ["briefing"], D, at(D, 6, 40))["artifacts"][0]
+    row = con.execute("SELECT id, content_json FROM artifact WHERE id=?", (b["artifact_id"],)).fetchone()
+    spec = json.loads(row["content_json"])
+    pri = next(x for x in spec["blocks"] if x["module"] == "priorities")
+    assert pri["items"][0]["origin"] == "user_stated"
+    # simulate a model-proposed priority on the same printed line
+    pri["items"][0]["origin"] = "model_interpretation"
+    con.execute("UPDATE artifact SET content_json=? WHERE id=?", (json.dumps(spec), row["id"]))
+    con.commit()
+    bdoc = next(x for x in cloud.docs.values() if x["name"].endswith("Briefing"))
+    rm_u = cloud.write(bdoc["id"], 0, F.write_text("note", 60, 600))["rm"]
+    extractor.expect(rm_u, {"task.1": {"state": "unchecked"}})
+    ingest(cfg, "test", force=True)
+    t = store.memory(con, cfg.workspace_id, D.isoformat(), ("task",))
+    assert len(t) == 1 and t[0]["origin"] == "model_interpretation"
+
 def test_inserted_and_reordered_pages_keep_identity(cfg, cloud, extractor):
     a, doc = _publish_evening(cfg, cloud)
     b = manifest_fields(a["pdf"])["evening.went_well"]["bbox_pt"]

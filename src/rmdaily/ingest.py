@@ -293,6 +293,22 @@ def _lines(t: str) -> list[str]:
     return out
 
 
+def _printed_origin(art: dict, pid: str) -> str:
+    """Whose words a printed task is. The tick is Luis's; the text is his only if the composer carried it from his handwriting."""
+    try:
+        blocks = json.loads(art.get("content_json") or "{}").get("blocks", [])
+    except ValueError:
+        return "model_interpretation"
+    for b in blocks:
+        for it in b.get("items") or []:
+            if it.get("meta") == pid:
+                if it.get("origin"):
+                    return it["origin"]
+                ev = it.get("evidence") or []  # documents rendered before origin was recorded
+                return "user_stated" if ev and all(e.get("kind") == "observation" for e in ev) else "model_interpretation"
+    return "model_interpretation"
+
+
 def derive_memory(con, cfg, art, obs_ids: dict, data: dict):
     """Map field observations to memory items with stable semantic keys; supersede older items with the same key."""
     ws, d = cfg.workspace_id, art["local_date"]
@@ -322,7 +338,7 @@ def derive_memory(con, cfg, art, obs_ids: dict, data: dict):
                 add(f"{d}:concern", "concern", txt, "open", pid)
         elif printed_task:
             fld = con.execute("SELECT label FROM field WHERE artifact_id=? AND prompt_id=?", (art["id"], pid)).fetchone()
-            add(f"{d}:{pid}", "task", fld["label"] if fld else pid, "done" if st == "checked" else "open", pid)
+            add(f"{d}:{pid}", "task", fld["label"] if fld else pid, "done" if st == "checked" else "open", pid, origin=_printed_origin(art, pid))
         elif pid in ("morning.energy_rating", "morning.sleep_rating", "evening.mood_rating") and val is not None:
             add(f"{d}:{pid}", "checkin", f"{pid.split('.')[1].replace('_', ' ')}: {val}/5", None, pid)
         elif pid == "evening.went_well" and txt:
