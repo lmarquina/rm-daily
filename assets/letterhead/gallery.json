@@ -1,0 +1,568 @@
+[
+ {
+  "id": "cma-113945",
+  "file": "113945.png",
+  "format": "band",
+  "themes": [
+   "briefing",
+   "morning",
+   "mountains"
+  ],
+  "title": "Cloudy Mountains",
+  "creator": "Mi Youren",
+  "date": "1130",
+  "culture": [
+   "China, Southern Song dynasty (1127–1279)"
+  ],
+  "accession_number": "1933.220",
+  "source_url": "https://clevelandart.org/art/1933.220",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1933.220/1933.220_print.jpg",
+  "license": "CC0",
+  "caption": "Cloudy Mountains — Mi Youren · China, Southern Song dynasty, 1130",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.145,
+   0.04,
+   0.97,
+   0.96
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-130361",
+  "file": "130361.png",
+  "format": "band",
+  "themes": [
+   "briefing",
+   "mountains"
+  ],
+  "title": "Streams and Mountains without End",
+  "creator": "",
+  "date": "1100–1150",
+  "culture": [
+   "China, late Northern Song dynasty (960-1127) - Jin dynasty (1115-1234)"
+  ],
+  "accession_number": "1953.126",
+  "source_url": "https://clevelandart.org/art/1953.126",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1953.126/1953.126_print.jpg",
+  "license": "CC0",
+  "caption": "Streams and Mountains without End · China, late Northern Song dynasty, 1100–1150",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.0,
+   0.06,
+   0.62,
+   0.94
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-142642",
+  "file": "142642.png",
+  "format": "band",
+  "themes": [
+   "briefing",
+   "morning"
+  ],
+  "title": "Spring Landscape",
+  "creator": "Kuncan",
+  "date": "1666",
+  "culture": [
+   "China, Qing dynasty (1644–1911)"
+  ],
+  "accession_number": "1966.367",
+  "source_url": "https://clevelandart.org/art/1966.367",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1966.367/1966.367_print.jpg",
+  "license": "CC0",
+  "caption": "Spring Landscape — Kuncan · China, Qing dynasty, 1666",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.0,
+   0.33,
+   1.0,
+   0.82
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-140443",
+  "file": "140443.png",
+  "format": "band",
+  "themes": [
+   "briefing",
+   "morning",
+   "bamboo"
+  ],
+  "title": "Bamboo Pavilion, Tiger Hill, from Twelve Views of Tiger Hill, Suzhou",
+  "creator": "Shen Zhou",
+  "date": "after 1490",
+  "culture": [
+   "China, Ming dynasty (1368–1644)"
+  ],
+  "accession_number": "1964.371.11",
+  "source_url": "https://clevelandart.org/art/1964.371.11",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1964.371.11/1964.371.11_print.jpg",
+  "license": "CC0",
+  "caption": "Bamboo Pavilion, Tiger Hill, from Twelve Views of Tiger Hill, Suzhou — Shen Zhou · China, Ming dynasty, after 1490",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.0,
+   0.28,
+   1.0,
+   0.62
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-143879",
+  "file": "143879.png",
+  "format": "band",
+  "themes": [
+   "evening",
+   "moon"
+  ],
+  "title": "Eight Views of Xiao-Xiang",
+  "creator": "Watanabe Shikō",
+  "date": "early-mid 1700s",
+  "culture": [
+   "Japan, Edo period (1615–1868)"
+  ],
+  "accession_number": "1968.267",
+  "source_url": "https://clevelandart.org/art/1968.267",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1968.267/1968.267_print.jpg",
+  "license": "CC0",
+  "caption": "Eight Views of Xiao-Xiang — Watanabe Shikō · Japan, Edo period, early-mid 1700s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.045,
+   0.14,
+   0.955,
+   0.62
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-86121",
+  "file": "86121.png",
+  "format": "band",
+  "themes": [
+   "evening",
+   "moon"
+  ],
+  "title": "Moonlit Landscape (one of a pair)",
+  "creator": "",
+  "date": "late 1500s",
+  "culture": [
+   "Japan, Muromachi period (1392–1573)"
+  ],
+  "accession_number": "2015.482.2",
+  "source_url": "https://clevelandart.org/art/2015.482.2",
+  "image_url": "https://openaccess-cdn.clevelandart.org/2015.482.2/2015.482.2_print.jpg",
+  "license": "CC0",
+  "caption": "Moonlit Landscape (one of a pair) · Japan, Muromachi period, late 1500s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.05,
+   0.24,
+   0.95,
+   0.76
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-160528",
+  "file": "160528.png",
+  "format": "band",
+  "themes": [
+   "evening",
+   "plum"
+  ],
+  "title": "Bird Sleeping on a Plum Tree",
+  "creator": "Yang Ki-hun",
+  "date": "early 1900s",
+  "culture": [
+   "Korea, Joseon dynasty (1392–1910)"
+  ],
+  "accession_number": "1998.31",
+  "source_url": "https://clevelandart.org/art/1998.31",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1998.31/1998.31_print.jpg",
+  "license": "CC0",
+  "caption": "Bird Sleeping on a Plum Tree — Yang Ki-hun · Korea, Joseon dynasty, early 1900s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.0,
+   0.08,
+   1.0,
+   0.78
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-145010",
+  "file": "145010.png",
+  "format": "vignette",
+  "themes": [
+   "morning",
+   "buddha"
+  ],
+  "title": "Shakyamuni Emerging from the Mountains",
+  "creator": "",
+  "date": "1244",
+  "culture": [
+   "China, Southern Song dynasty (1127–1279)"
+  ],
+  "accession_number": "1970.2",
+  "source_url": "https://clevelandart.org/art/1970.2",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1970.2/1970.2_print.jpg",
+  "license": "CC0",
+  "caption": "Shakyamuni Emerging from the Mountains · China, Southern Song dynasty, 1244",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.02,
+   0.13,
+   0.98,
+   0.98
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-137219",
+  "file": "137219.png",
+  "format": "vignette",
+  "themes": [
+   "morning",
+   "monk"
+  ],
+  "title": "Monk Mending Clothes in the Morning Sun (Chōyō Hotetsuzu)",
+  "creator": "",
+  "date": "c. 1350",
+  "culture": [
+   "Japan, Nanbokuchō period (1336–92)"
+  ],
+  "accession_number": "1962.163",
+  "source_url": "https://clevelandart.org/art/1962.163",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1962.163/1962.163_print.jpg",
+  "license": "CC0",
+  "caption": "Monk Mending Clothes in the Morning Sun (Chōyō Hotetsuzu) · Japan, Nanbokuchō period, c. 1350",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.04,
+   0.42,
+   0.96,
+   0.98
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-154051",
+  "file": "154051.png",
+  "format": "vignette",
+  "themes": [
+   "morning",
+   "briefing",
+   "budai"
+  ],
+  "title": "Budai",
+  "creator": "Jonan Etetsu",
+  "date": "late 1400s",
+  "culture": [
+   "Japan, Muromachi period (1392–1573)"
+  ],
+  "accession_number": "1988.17",
+  "source_url": "https://clevelandart.org/art/1988.17",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1988.17/1988.17_print.jpg",
+  "license": "CC0",
+  "caption": "Budai — Jonan Etetsu · Japan, Muromachi period, late 1400s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.08,
+   0.3,
+   0.96,
+   0.98
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-149394",
+  "file": "149394.png",
+  "format": "vignette",
+  "themes": [
+   "briefing",
+   "budai"
+  ],
+  "title": "Hotei",
+  "creator": "Kichizan Minchō",
+  "date": "late 1300s–early 1400s",
+  "culture": [
+   "Japan, Muromachi period (1392–1573)"
+  ],
+  "accession_number": "1978.5",
+  "source_url": "https://clevelandart.org/art/1978.5",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1978.5/1978.5_print.jpg",
+  "license": "CC0",
+  "caption": "Hotei — Kichizan Minchō · Japan, Muromachi period, late 1300s–early 1400s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.04,
+   0.24,
+   0.96,
+   0.98
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-79581",
+  "file": "79581.png",
+  "format": "vignette",
+  "themes": [
+   "morning",
+   "bodhidharma"
+  ],
+  "title": "Bodhidharma",
+  "creator": "Unkei Eii",
+  "date": "early to mid-1500s",
+  "culture": [
+   "Japan, Muromachi period (1392–1573)"
+  ],
+  "accession_number": "2015.472",
+  "source_url": "https://clevelandart.org/art/2015.472",
+  "image_url": "https://openaccess-cdn.clevelandart.org/2015.472/2015.472_print.jpg",
+  "license": "CC0",
+  "caption": "Bodhidharma — Unkei Eii · Japan, Muromachi period, early to mid-1500s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.06,
+   0.52,
+   0.96,
+   0.99
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-140450",
+  "file": "140450.png",
+  "format": "vignette",
+  "themes": [
+   "briefing",
+   "buddhist",
+   "pagoda"
+  ],
+  "title": "The Thousand Buddha Hall and the Pagoda of the \"Cloudy Cliff\" Monastery, from Twelve Views of Tiger Hill, Suzhou",
+  "creator": "Shen Zhou",
+  "date": "after 1490",
+  "culture": [
+   "China, Ming dynasty (1368–1644)"
+  ],
+  "accession_number": "1964.371.7",
+  "source_url": "https://clevelandart.org/art/1964.371.7",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1964.371.7/1964.371.7_print.jpg",
+  "license": "CC0",
+  "caption": "The Thousand Buddha Hall and the Pagoda of the \"Cloudy Cliff\" Monastery, from Twelve Views of Tiger Hill, Suzhou — Shen Zhou · China, Ming dynasty, after 1490",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.0,
+   0.0,
+   0.44,
+   1.0
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-148810",
+  "file": "148810.png",
+  "format": "vignette",
+  "themes": [
+   "briefing",
+   "landscape"
+  ],
+  "title": "Haboku (Flung-ink) Landscape",
+  "creator": "Shūgetsu Tōkan",
+  "date": "c. 1510",
+  "culture": [
+   "Japan, Muromachi period (1392–1573)"
+  ],
+  "accession_number": "1976.59",
+  "source_url": "https://clevelandart.org/art/1976.59",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1976.59/1976.59_print.jpg",
+  "license": "CC0",
+  "caption": "Haboku (Flung-ink) Landscape — Shūgetsu Tōkan · Japan, Muromachi period, c. 1510",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.12,
+   0.42,
+   0.88,
+   0.97
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-130496",
+  "file": "130496.png",
+  "format": "vignette",
+  "themes": [
+   "morning",
+   "bamboo"
+  ],
+  "title": "Bamboo in the Wind",
+  "creator": "Puming",
+  "date": "1300s",
+  "culture": [
+   "China, Yuan dynasty (1271–1368)"
+  ],
+  "accession_number": "1953.246",
+  "source_url": "https://clevelandart.org/art/1953.246",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1953.246/1953.246_print.jpg",
+  "license": "CC0",
+  "caption": "Bamboo in the Wind — Puming · China, Yuan dynasty, 1300s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.02,
+   0.02,
+   0.98,
+   0.98
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-147906",
+  "file": "147906.png",
+  "format": "vignette",
+  "themes": [
+   "evening",
+   "plum",
+   "moon"
+  ],
+  "title": "A Prunus in the Moonlight",
+  "creator": "Wang Mian",
+  "date": "1300s",
+  "culture": [
+   "China, Yuan dynasty (1271-1368)"
+  ],
+  "accession_number": "1974.26",
+  "source_url": "https://clevelandart.org/art/1974.26",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1974.26/1974.26_print.jpg",
+  "license": "CC0",
+  "caption": "A Prunus in the Moonlight — Wang Mian · China, Yuan dynasty, 1300s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.02,
+   0.02,
+   0.98,
+   0.98
+  ],
+  "buddhist_figure": false
+ },
+ {
+  "id": "cma-149390",
+  "file": "149390.png",
+  "format": "vignette",
+  "themes": [
+   "evening",
+   "guanyin"
+  ],
+  "title": "White-Robed Guanyin",
+  "creator": "Jueji Yongzhong",
+  "date": "late 1200s–early 1300s",
+  "culture": [
+   "China, Yuan dynasty (1271-1368)"
+  ],
+  "accession_number": "1978.47.1",
+  "source_url": "https://clevelandart.org/art/1978.47.1",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1978.47.1/1978.47.1_print.jpg",
+  "license": "CC0",
+  "caption": "White-Robed Guanyin — Jueji Yongzhong · China, Yuan dynasty, late 1200s–early 1300s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.1,
+   0.4,
+   0.95,
+   0.97
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-146713",
+  "file": "146713.png",
+  "format": "vignette",
+  "themes": [
+   "evening",
+   "guanyin"
+  ],
+  "title": "White-Robed Guanyin",
+  "creator": "Zhang Yuehu",
+  "date": "late 1200s",
+  "culture": [
+   "China, Southern Song dynasty (1127-1279)"
+  ],
+  "accession_number": "1972.160",
+  "source_url": "https://clevelandart.org/art/1972.160",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1972.160/1972.160_print.jpg",
+  "license": "CC0",
+  "caption": "White-Robed Guanyin — Zhang Yuehu · China, Southern Song dynasty, late 1200s",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.05,
+   0.24,
+   0.95,
+   0.93
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-128950",
+  "file": "128950.png",
+  "format": "vignette",
+  "themes": [
+   "evening",
+   "guanyin"
+  ],
+  "title": "White-Robed Kannon (Byakue Kannon)",
+  "creator": "",
+  "date": "c. 1200",
+  "culture": [
+   "Japan, Kamakura period (1185–1333)"
+  ],
+  "accession_number": "1951.540",
+  "source_url": "https://clevelandart.org/art/1951.540",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1951.540/1951.540_print.jpg",
+  "license": "CC0",
+  "caption": "White-Robed Kannon (Byakue Kannon) · Japan, Kamakura period, c. 1200",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.05,
+   0.15,
+   0.95,
+   0.93
+  ],
+  "buddhist_figure": true
+ },
+ {
+  "id": "cma-152184",
+  "file": "152184.png",
+  "format": "vignette",
+  "themes": [
+   "evening",
+   "guanyin",
+   "moon"
+  ],
+  "title": "Water-Moon Kannon",
+  "creator": "Gakuō Zōkyū",
+  "date": "c. 1500",
+  "culture": [
+   "Japan, Muromachi period (1392–1573)"
+  ],
+  "accession_number": "1985.110",
+  "source_url": "https://clevelandart.org/art/1985.110",
+  "image_url": "https://openaccess-cdn.clevelandart.org/1985.110/1985.110_print.jpg",
+  "license": "CC0",
+  "caption": "Water-Moon Kannon — Gakuō Zōkyū · Japan, Muromachi period, c. 1500",
+  "credit": "Cleveland Museum of Art, CC0",
+  "crop_box": [
+   0.07,
+   0.14,
+   0.93,
+   0.95
+  ],
+  "buddhist_figure": true
+ }
+]
