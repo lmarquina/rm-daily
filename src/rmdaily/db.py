@@ -112,6 +112,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE page_revision ADD COLUMN extraction_path TEXT;
     ALTER TABLE page_revision ADD COLUMN page_key TEXT;
     """,
+    # v3: queue + cache for the todo_propose reasoning step (handwritten write-in lines -> to-do items)
+    """
+    CREATE TABLE todo_proposal (
+      page_revision_id TEXT NOT NULL, prompt_id TEXT NOT NULL, prompt_version TEXT NOT NULL,
+      artifact_id TEXT NOT NULL, area_id TEXT NOT NULL, lines_json TEXT NOT NULL, planned_for TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending','done','failed')), attempts INTEGER DEFAULT 0,
+      next_attempt_at TEXT, output_json TEXT, error TEXT, created_at TEXT NOT NULL, done_at TEXT,
+      PRIMARY KEY (page_revision_id, prompt_id, prompt_version)
+    )
+    """
 ]
 
 

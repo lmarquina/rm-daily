@@ -57,6 +57,9 @@ def ingest(cfg: WorkspaceConfig, profile: str, force: bool = False, only_artifac
         try:
             _poll(con, cfg, report, force, only_artifact, lookback_days)
             _extract_due(con, cfg, report, force)
+            from . import todo_ingest
+
+            todo_ingest.process_proposals(con, cfg, report, force=force)
             status = "partial" if report["errors"] else "ok"
             db.update(con, "run", "id", rid, {"status": status, "finished_at": db.now_utc(), "log_json": report})
         except Exception as e:  # noqa: BLE001
@@ -181,7 +184,7 @@ def extract_page(con, cfg, pr: dict) -> dict:
     else:
         pristine = Path(art["pdf_path"]).parent / "previews" / f"{Path(art['pdf_path']).stem}.p{(pdf_page or 0) + 1}.png"
         data, extractor, usage = _llm_extract(cfg, art, page, png, pristine if (page and pristine.exists()) else None, prior)
-    _save_extraction(con, cfg, art, pr, fields, data, extractor, prior)
+    todo_log = _save_extraction(con, cfg, art, pr, fields, data, extractor, prior)
     ex_path = outdir / f"{stem}.extraction.json"
     export.atomic_write(ex_path, json.dumps({"artifact_id": art["id"], "artifact_type": art["type"], "local_date": d, "page_key": pr["page_key"],
                                              "rm_doc_id": pr["rm_doc_id"], "rm_page_id": pr["rm_page_id"], "ink_hash": pr["ink_hash"],
@@ -192,7 +195,10 @@ def extract_page(con, cfg, pr: dict) -> dict:
                                                        "extraction_path": str(ex_path), "stable_at": pr.get("stable_at") or db.now_utc()})
     for p in (png, apdf, ex_path):
         con.execute("INSERT OR IGNORE INTO retention (path, kind, created_at) VALUES (?,?,?)", (str(p), "handwritten", db.now_utc()))
-    return {"page": pr["page_key"], "png": str(png), "extractor": extractor, "fields": {f["prompt_id"]: f["state"] for f in data["fields"]}}
+    out = {"page": pr["page_key"], "png": str(png), "extractor": extractor, "fields": {f["prompt_id"]: f["state"] for f in data["fields"]}}
+    if todo_log:
+        out["todo"] = todo_log
+    return out
 
 
 def _current_obs_for_page(con, artifact_id, prompt_ids) -> dict:
@@ -282,6 +288,11 @@ def _save_extraction(con, cfg, art, pr, fields, data, extractor, prior):
                         con.execute("UPDATE observation SET needs_review=0 WHERE id=?", (oid,))
             new_ids[pid] = oid
         derive_memory(con, cfg, art, new_ids, data, page_key=pr["page_key"])
+        if any(pid.startswith("todo.") for pid in new_ids):
+            from . import todo_ingest
+
+            return todo_ingest.on_page(con, cfg, art, pr["id"])
+    return []
 
 
 def _lines(t: str) -> list[str]:
@@ -403,6 +414,10 @@ def apply_correction(cfg, observation_id: str, state: str | None, text: str | No
         data = {"fields": [{"prompt_id": x["prompt_id"], "state": x["state"], "transcription": x["transcription"],
                             "value": json.loads(x["value_json"]) if x.get("value_json") else None} for x in eff], "interpretation": []}
         derive_memory(con, cfg, art, {x["prompt_id"]: x["id"] for x in eff}, data)
+        if o["prompt_id"].startswith("todo."):
+            from . import todo_ingest
+
+            todo_ingest.on_page(con, cfg, art, o["page_revision_id"], only_prompt=o["prompt_id"], ref=cid)
         # the user's correction settles the model's own doubts/inferences about this same answer
         for r in con.execute("SELECT id, source_refs_json FROM memory_item WHERE workspace_id=? AND origin='model_interpretation' AND superseded_by IS NULL",
                              (cfg.workspace_id,)).fetchall():
