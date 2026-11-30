@@ -74,6 +74,13 @@ STYLES = {
                     label_col=132.0, box_texture="lines"),
 }
 
+TODO_INDENT = 20  # width of each box column in a to-do row
+
+
+def _todo_reserve(it) -> float:
+    """Right-hand space kept free in a to-do row: the misread box and the due/carried note."""
+    return (58 if "misread" in it.boxes else 0) + (64 if it.meta else 0)
+
 INPUT_HEIGHTS = {"rating5": 0, "check": 0, "choice": 26, "line": 34, "lines3": 3 * 27 + 8, "box_s": 86,
                  "box_m": 150, "sketch": 150, "ifthen": 2 * 30 + 6, "split2": 104}
 WIDE_TYPES = {"box_m", "sketch", "split2"}
@@ -107,6 +114,12 @@ class Layout:
         if b.kind in ("paragraph", "status"):
             size = s.body_size if b.kind == "paragraph" else s.body_size - 1.5
             return head + len(self.wrap(b.text, s.body, size, w)) * (s.leading if b.kind == "paragraph" else s.leading - 2) + 8
+        if b.kind == "todo":
+            h = head
+            for it in b.items:
+                n = len(self.wrap(it.text, s.body, s.body_size, w - TODO_INDENT * len([x for x in it.boxes if x != "misread"]) - _todo_reserve(it)))
+                h += n * s.leading + 6
+            return h + 6
         if b.kind in ("list", "schedule", "checklist"):
             h = head
             for it in b.items:
@@ -163,7 +176,7 @@ def paginate(lay: Layout, blocks: list[Block], page_limit: int):
         pages, cur, y = [], [], lay.top + lay.title_h(True)
         for b in work:
             h = lay.block_h(b)
-            if y + h > lay.bottom and cur:
+            if (y + h > lay.bottom or b.page_break_before) and cur:
                 pages.append(cur)
                 cur, y = [], lay.top + lay.title_h(False)
             cur.append(b)
@@ -265,7 +278,7 @@ class Renderer:
             text_w = lay.width - VIG_W - 16
         c.setFillColor(s.accent)
         c.setFont(s.label, s.label_size)
-        kind = {"briefing": "DAILY BRIEFING", "morning": "MORNING", "evening": "EVENING"}[spec.artifact_type]
+        kind = {"briefing": "DAILY BRIEFING", "morning": "MORNING", "evening": "EVENING", "todo": "TO-DO"}[spec.artifact_type]
         c.drawString(lay.x0, lay.H - (y + 8), _track(kind))
         c.setFillColor(s.ink)
         c.setFont(s.title, s.title_size)
@@ -328,6 +341,15 @@ class Renderer:
                 c.drawString(lay.x0, lay.H - (y + size), ln)
                 y += lead
             return y + 8
+        if b.kind == "todo":
+            if b.labels:  # column captions above the box column, e.g. "today  done"
+                c.setFillColor(s.muted)
+                c.setFont("IBMPlexSans-Regular", 6.2)
+                for k, lab in enumerate(b.labels):
+                    c.drawCentredString(lay.x0 + 5.5 + k * TODO_INDENT, lay.H - (y - 2), lab)
+            for it in b.items:
+                y = self._todo_item(c, b, it, y, ctx)
+            return y + 6
         if b.kind in ("list", "schedule", "checklist"):
             for ii, it in enumerate(b.items):
                 y = self._item(c, b, it, ii, y, ctx)
@@ -353,6 +375,39 @@ class Renderer:
             self._register(ctx, b.prompt_id or f"{b.module}.notes", "sketch", b.title, (lay.x0, y, lay.x1, y + h - 6), b)
             return y + h
         raise ValueError(b.kind)
+
+    def _todo_item(self, c, b, it, y, ctx) -> float:
+        """One to-do row: a box per action on the left (prompt id todo.<id>.<box>), an optional small misread box on the right."""
+        lay, s = self.lay, self.s
+        left = [x for x in it.boxes if x != "misread"]
+        c.setStrokeColor(s.ink)
+        c.setLineWidth(0.9)
+        for k, box in enumerate(left):
+            bx = (lay.x0 + k * TODO_INDENT, y + 1.5, lay.x0 + k * TODO_INDENT + 11, y + 12.5)
+            c.rect(bx[0], lay.H - bx[3], 11, 11, stroke=1, fill=0)
+            self._register(ctx, f"todo.{it.todo_id}.{box}", "check", f"{box}: {it.text}", bx, b)
+        tw = lay.width - TODO_INDENT * len(left) - _todo_reserve(it)
+        y0 = y
+        tx = lay.x0 + TODO_INDENT * len(left)
+        if "misread" in it.boxes:
+            bx = (lay.x1 - 9, y + 2.5, lay.x1, y + 11.5)
+            c.setStrokeColor(s.muted)
+            c.setLineWidth(0.6)
+            c.rect(bx[0], lay.H - bx[3], 9, 9, stroke=1, fill=0)
+            c.setFillColor(s.muted)
+            c.setFont("IBMPlexSans-Regular", 6.2)
+            c.drawRightString(bx[0] - 3, lay.H - (y + 9.5), "misread?")
+            self._register(ctx, f"todo.{it.todo_id}.misread", "check", f"misread: {it.text}", bx, b)
+        for ln in lay.wrap(it.text, s.body, s.body_size, tw):
+            c.setFillColor(s.ink)
+            c.setFont(s.body, s.body_size)
+            c.drawString(tx, lay.H - (y + s.body_size), ln)
+            y += s.leading
+        if it.meta:
+            c.setFillColor(s.muted)
+            c.setFont(s.body, s.body_size - 2.5)
+            c.drawRightString(lay.x1 - (58 if "misread" in it.boxes else 0), lay.H - (y0 + s.body_size), it.meta[:16])
+        return y + 6
 
     def _item(self, c, b, it, ii, y, ctx) -> float:
         lay, s = self.lay, self.s

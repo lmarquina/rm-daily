@@ -22,14 +22,18 @@ class Item(BaseModel):
     flag: Literal["act", "warn", ""] = ""
     evidence: list[Evidence] = Field(default_factory=list)
     origin: Literal["user_stated", "model_interpretation", ""] = ""  # for printed tasks: whose words the text is
+    # todo blocks: the to-do item id and which boxes to print, in order (e.g. ["done", "misread"] or ["today", "done"])
+    todo_id: str = ""
+    boxes: list[str] = Field(default_factory=list)
 
 
 class Block(BaseModel):
-    kind: Literal["paragraph", "list", "schedule", "checklist", "prompt", "passage", "notes", "status"]
+    kind: Literal["paragraph", "list", "schedule", "checklist", "prompt", "passage", "notes", "status", "todo"]
     module: str  # module id, e.g. "meetings", "checkin"
     title: str = ""
     priority: int = 1  # 1 = core (never dropped), 2 = useful, 3 = optional
     reason: str = ""  # why this module was included (recorded in manifest)
+    page_break_before: bool = False  # start this block on a new page
     evidence: list[Evidence] = Field(default_factory=list)
     # paragraph / status
     text: str = ""
@@ -52,7 +56,7 @@ class Block(BaseModel):
 
 class DocSpec(BaseModel):
     workspace_id: str
-    artifact_type: Literal["briefing", "morning", "evening"]
+    artifact_type: Literal["briefing", "morning", "evening", "todo"]
     artifact_id: str
     local_date: str
     revision: int = 1
