@@ -326,13 +326,16 @@ def plan_briefing(ctx: Context, flags: dict, writer: str) -> tuple[list[Block], 
                                          "last_reply": (r.get("data") or {}).get("assistant_tail", "")[:300]}
     for c in carry:
         evidence_pool[c["id"]] = {"type": "handwriting_user_stated", "text": c["text"], "label": c["label"]}
+    todo_top = _todo_top(ctx, 5)  # None when the to-do list is off: then the composer proposes priorities as before
+    pri_rule = ("Priorities: return an empty list (they come from his to-do list). " if todo_top is not None else
+                "Priorities: at most 5, most important first; prefer user-stated carry-overs. ")
     llm_out, usage = None, {}
     if writer == "claude_cli" and evidence_pool:
         prompt = ("You write parts of Luis's printed daily briefing for "
                   f"{WEEKDAY[d.weekday()]} {d.isoformat()} (timezone {cfg.timezone}). Tone: {cfg.tone}. "
                   "Use ONLY the evidence below; cite evidence ids for every item; if evidence is thin, write less. "
                   "Never invent meetings, people, feelings, or deadlines. Handwriting items are Luis's own words: keep their meaning, "
-                  "mark them origin=user_stated. Priorities: at most 5, most important first; prefer user-stated carry-overs. "
+                  "mark them origin=user_stated. " + pri_rule +
                   "llm_work: what he worked through with his AI tools (Claude Code, Cowork, ChatGPT — name the tool), decisions made, questions left open, from the session excerpts. "
                   "open_decisions: only real unresolved decisions visible in evidence. Short lines; no exclamation marks.\n\n"
                   f"Interests: {cfg.interests}. Standing priorities: {cfg.priorities}.\n"
@@ -377,7 +380,12 @@ def plan_briefing(ctx: Context, flags: dict, writer: str) -> tuple[list[Block], 
                               evidence=[Evidence(kind="source_record", ref=e["record_id"])]))
         blocks.append(Block(kind="schedule", module="meetings", title="Today", items=items[:12], priority=1, reason="calendar events today"))
     pri = valid(llm_out["priorities"]) if llm_out else [{"text": c["text"], "evidence_ids": [c["id"]], "origin": "user_stated"} for c in carry[:5]]
-    if mods.get("priorities", True) and pri:
+    if mods.get("priorities", True) and todo_top:
+        blocks.append(Block(kind="checklist", module="priorities", title="Priorities", priority=1,
+                            reason="top of today's to-do list (deterministic); ticks here mark the item done",
+                            items=[Item(text=i.text, meta=f"todo.{i.id}.done", origin="user_stated",
+                                        evidence=[Evidence(kind="rule", ref=f"todo:{i.id}", note="to-do list")]) for i in todo_top]))
+    elif mods.get("priorities", True) and pri and todo_top is None:
         items = [Item(text=p["text"], meta=f"task.{k + 1}", evidence=evs(p["evidence_ids"]),
                       origin="user_stated" if p.get("origin") == "user_stated" else "model_interpretation") for k, p in enumerate(pri[:5])]
         blocks.append(Block(kind="checklist", module="priorities", title="Priorities", items=items, priority=1,
@@ -418,6 +426,18 @@ def coverage_line(ctx: Context) -> str:
 
 
 # ---------------- to-do sheet ----------------
+
+def _todo_top(ctx: Context, n: int):
+    """Top n of today's to-do list, or None when the to-do list is disabled or missing."""
+    from . import todo as todo_mod
+
+    if not ctx.cfg.todo.enabled:
+        return None
+    path = todo_mod.path_for(ctx.cfg.project_root)
+    if not path.exists():
+        return None
+    return todo_mod.load(path).today_list(ctx.local_date, ctx.cfg.todo.max_today)[:n]
+
 
 TODO_PAGE_LIMIT = 3
 
