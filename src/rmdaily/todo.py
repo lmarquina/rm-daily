@@ -1,0 +1,223 @@
+"""The to-do list: one JSON file (<project_root>/todo/todo.json) that the app and Claude sessions can both edit.
+
+The file is canonical. Writers use optimistic concurrency: `save` refuses to write when the `rev` on disk is not
+the one that was read, and otherwise writes `rev + 1`. Every operation appends a history event; an operation
+carrying a `ref` that was already applied to that item is a no-op, so replaying the same tablet page revision
+changes nothing.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SCHEMA_VERSION = 1
+Status = Literal["open", "done", "dropped"]
+Origin = Literal["seed", "tablet", "chat"]
+
+
+class RevConflict(RuntimeError):
+    """The file changed on disk since it was read; re-read and re-apply."""
+
+
+class Section(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    label: str
+    kind: str = "section"
+
+
+class Area(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    label: str
+    sections: list[Section] = Field(default_factory=list)
+
+
+class Event(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    at: str | None = None  # seeded history can lack a timestamp
+    event: str
+    via: str = ""
+    ref: str | None = None
+    detail: str | None = None
+
+
+class Item(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: str
+    text: str
+    section: str
+    status: Status = "open"
+    due: date | None = None
+    planned_for: date | None = None
+    created: date
+    closed: date | None = None
+    carried: int = Field(0, ge=0)
+    origin: Origin = "chat"
+    needs_review: bool = False
+    history: list[Event] = Field(default_factory=list)
+
+    def applied(self, event: str, ref: str | None) -> bool:
+        return ref is not None and any(e.ref == ref and e.event == event for e in self.history)
+
+
+class TodoFile(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    schema_version: Literal[1] = SCHEMA_VERSION
+    rev: int = Field(0, ge=0)
+    updated_at: str = ""
+    areas: list[Area] = Field(default_factory=list)
+    next_id: int = Field(1, ge=1)
+    items: list[Item] = Field(default_factory=list)
+
+    # ---------- lookups ----------
+
+    def item(self, item_id: str) -> Item:
+        for it in self.items:
+            if it.id == item_id:
+                return it
+        raise KeyError(f"no to-do item {item_id}")
+
+    def section_order(self) -> dict[str, int]:
+        return {s.id: k for k, s in enumerate(s for a in self.areas for s in a.sections)}
+
+    def section_ids(self) -> set[str]:
+        return set(self.section_order())
+
+    # ---------- operations ----------
+
+    def _event(self, it: Item, event: str, via: str, ref: str | None, at: datetime | None, detail: str | None = None) -> None:
+        it.history.append(Event(at=(at or datetime.now().astimezone()).isoformat(timespec="seconds"), event=event, via=via, ref=ref, detail=detail))
+
+    def add(self, text: str, section: str, *, via: str, origin: Origin = "chat", ref: str | None = None, planned_for: date | None = None,
+            due: date | None = None, needs_review: bool = False, today: date | None = None, at: datetime | None = None) -> Item:
+        if ref is not None:
+            for it in self.items:
+                if it.applied("added", ref):
+                    return it
+        if section not in self.section_ids():
+            raise ValueError(f"unknown section {section!r}")
+        text = text.strip()
+        if not text:
+            raise ValueError("empty to-do text")
+        it = Item(id=f"td-{self.next_id:03d}", text=text, section=section, due=due, planned_for=planned_for,
+                  created=today or date.today(), origin=origin, needs_review=needs_review)
+        self.next_id += 1
+        self._event(it, "added", via, ref, at)
+        self.items.append(it)
+        return it
+
+    def done(self, item_id: str, *, via: str, ref: str | None = None, today: date | None = None, at: datetime | None = None) -> Item:
+        it = self.item(item_id)
+        if it.applied("done", ref) or it.status == "done":
+            return it
+        it.status, it.closed = "done", today or date.today()
+        self._event(it, "done", via, ref, at)
+        return it
+
+    def reopen(self, item_id: str, *, via: str, ref: str | None = None, at: datetime | None = None) -> Item:
+        it = self.item(item_id)
+        if it.applied("reopened", ref) or it.status == "open":
+            return it
+        it.status, it.closed = "open", None
+        self._event(it, "reopened", via, ref, at)
+        return it
+
+    def move(self, item_id: str, day: date, *, via: str, ref: str | None = None, at: datetime | None = None) -> Item:
+        """Plan an item for a day. Moving to a later day than it was planned for counts as carrying it."""
+        it = self.item(item_id)
+        if it.applied("moved", ref) or it.planned_for == day:
+            return it
+        if it.planned_for is not None and day > it.planned_for:
+            it.carried += 1
+        detail = f"{it.planned_for.isoformat() if it.planned_for else 'unplanned'} -> {day.isoformat()}"
+        it.planned_for = day
+        self._event(it, "moved", via, ref, at, detail)
+        return it
+
+    def drop(self, item_id: str, *, via: str, ref: str | None = None, today: date | None = None, at: datetime | None = None) -> Item:
+        it = self.item(item_id)
+        if it.applied("dropped", ref) or it.status == "dropped":
+            return it
+        it.status, it.closed = "dropped", today or date.today()
+        self._event(it, "dropped", via, ref, at)
+        return it
+
+    def edit(self, item_id: str, *, via: str, ref: str | None = None, text: str | None = None, section: str | None = None,
+             due: date | None = None, clear_due: bool = False, at: datetime | None = None) -> Item:
+        it = self.item(item_id)
+        if it.applied("edited", ref):
+            return it
+        changes = []
+        if text is not None and text.strip() and text.strip() != it.text:
+            it.text = text.strip()
+            changes.append("text")
+        if section is not None and section != it.section:
+            if section not in self.section_ids():
+                raise ValueError(f"unknown section {section!r}")
+            it.section = section
+            changes.append("section")
+        if clear_due or (due is not None and due != it.due):
+            it.due = None if clear_due else due
+            changes.append("due")
+        if changes:
+            self._event(it, "edited", via, ref, at, ",".join(changes))
+        return it
+
+    def carry_over(self, today: date, *, via: str = "app", at: datetime | None = None) -> list[Item]:
+        """Move every open item planned for an earlier day to today (carried + 1, once per day however many days passed)."""
+        moved = []
+        ref = f"carry:{today.isoformat()}"
+        for it in self.items:
+            if it.status == "open" and it.planned_for is not None and it.planned_for < today and not it.applied("carried", ref):
+                detail = f"{it.planned_for.isoformat()} -> {today.isoformat()}"
+                it.planned_for = today
+                it.carried += 1
+                self._event(it, "carried", via, ref, at, detail)
+                moved.append(it)
+        return moved
+
+    def today_list(self, today: date, max_today: int = 14) -> list[Item]:
+        """Open items planned for today or due today/earlier: by due date, then most carried, then section order."""
+        order = self.section_order()
+        pick = [it for it in self.items if it.status == "open" and (it.planned_for == today or (it.due is not None and it.due <= today))]
+        pick.sort(key=lambda it: (it.due or date.max, -it.carried, order.get(it.section, len(order)), it.id))
+        return pick[:max_today]
+
+
+# ---------- file I/O ----------
+
+def path_for(project_root: Path) -> Path:
+    return Path(project_root) / "todo" / "todo.json"
+
+
+def load(path: Path) -> TodoFile:
+    return TodoFile.model_validate(json.loads(Path(path).read_text()))
+
+
+def save(path: Path, todo: TodoFile, *, read_rev: int | None = None) -> TodoFile:
+    """Write atomically. `read_rev` is the rev the caller loaded (defaults to todo.rev); a different rev on disk raises."""
+    path = Path(path)
+    expected = todo.rev if read_rev is None else read_rev
+    if path.exists():
+        on_disk = json.loads(path.read_text()).get("rev")
+        if on_disk != expected:
+            raise RevConflict(f"{path} is at rev {on_disk}, expected {expected}; re-read before writing")
+    todo.rev = expected + 1
+    todo.updated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    data = todo.model_dump(mode="json")
+    for it in data["items"]:  # keep optional event fields off the file when unset (item nulls like due stay explicit)
+        it["history"] = [{k: v for k, v in e.items() if not (k in ("ref", "detail", "via") and v in (None, ""))} for e in it["history"]]
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+    return todo
