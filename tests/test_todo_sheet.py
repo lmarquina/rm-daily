@@ -193,3 +193,16 @@ def test_scheduler_includes_todo_only_when_enabled(tcfg, cloud):
     assert "todo" in due(tcfg, con, at(D, 6, 41))
     tcfg.todo.enabled = False
     assert "todo" not in due(tcfg, con, at(D, 6, 41))
+
+
+def test_briefing_priorities_come_from_today_list_and_ticks_apply(tcfg, cloud, extractor):
+    r = generate(tcfg, "test", ["briefing"], D, at(D, 6, 40))
+    b = r["artifacts"][0]
+    fl = manifest_fields(b["pdf"])
+    pri = [k for k in fl if k.startswith("todo.")]
+    assert pri == ["todo.td-002.done", "todo.td-009.done"]  # today's list, in order; nothing invented
+    doc = next(x for x in cloud.docs.values() if x["id"] == b["rm_doc_id"])
+    rm = cloud.write(doc["id"], 0, F.write_text("x", 60, 300))["rm"]
+    extractor.expect(rm, {"todo.td-009.done": {"state": "checked", "value": True}})
+    ingest(tcfg, "test", force=True)
+    assert load(tcfg).item("td-009").status == "done"

@@ -423,7 +423,7 @@ class Renderer:
                 c.setStrokeColor(s.ink)
                 c.setLineWidth(0.9)
                 c.rect(bx[0], lay.H - bx[3], 11, 11, stroke=1, fill=0)
-                pid = it.meta if it.meta.startswith(("briefing.", "task.")) else f"{b.module}.item{ii + 1}"
+                pid = it.meta if it.meta.startswith(("briefing.", "task.", "todo.")) else f"{b.module}.item{ii + 1}"
                 self._register(ctx, pid, "check", it.text, bx, b)
             else:
                 c.setFillColor(s.accent if it.flag else s.muted)
