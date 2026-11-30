@@ -231,6 +231,14 @@ def test_checkbox_change_updates_task_status(cfg, cloud, extractor):
     ingest(cfg, "test", force=True)
     t = [m for m in store.memory(con, cfg.workspace_id, D.isoformat(), ("task",))]
     assert len(t) == 1 and t[0]["status"] == "done"
+    # erasing the tick reopens the task; it must not disappear from open loops
+    rm_e = cloud.write(bdoc["id"], 0, F.write_text("note", 60, 600) + F.write_text("x", 60, 640))["rm"]
+    extractor.expect(rm_e, {"task.1": {"state": "blank"}})
+    ingest(cfg, "test", force=True)
+    st = [o["state"] for o in store.effective_observations(con, cfg.workspace_id, "briefing", D.isoformat()) if o["prompt_id"] == "task.1"]
+    assert st == ["erased"]
+    t = [m for m in store.memory(con, cfg.workspace_id, D.isoformat(), ("task",))]
+    assert len(t) == 1 and t[0]["status"] == "open"
 
 
 def test_inserted_and_reordered_pages_keep_identity(cfg, cloud, extractor):
