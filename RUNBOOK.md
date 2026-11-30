@@ -41,6 +41,8 @@ mkdir -p bin && cd bin && curl -fsSLO https://github.com/ddvk/rmapi/releases/dow
 | To-do: add | `uv run rm-daily todo add "text" --section work.other [--day today|tomorrow|YYYY-MM-DD] [--due YYYY-MM-DD]` |
 | To-do: done / drop / reopen / move | `… todo done td-012` · `… todo drop td-012` · `… todo reopen td-012` · `… todo move td-012 tomorrow` |
 
+Morning to-do sheet: with `todo.enabled: true` and a `todo:` entry under `artifacts`, a to-do sheet is generated with the briefing (07:00, catch-up until 12:00). Page 1 is today's list (tick = done; a small "misread?" box on handwritten items drops them for re-entry); page 2 is everything else (tick "today" to pull an item in, or "done") and write-in lines. Ticks are applied to `todo.json` without a model call; unclear ticks wait in the dashboard review queue. Written-in lines become items via `todo_propose` (origin `tablet`, needs review). The briefing's Priorities are the top five of today's list.
+
 The to-do list is `<project_root>/todo/todo.json`. The app and Claude sessions can both edit it; a save fails if the file changed since it was read (re-run the command). Test profile: seed `Daily-Test/todo/todo.json` from `tests/fixtures/todo.sample.json` (invented items).
 
 ## Scheduler (launchd)
