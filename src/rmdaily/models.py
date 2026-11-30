@@ -21,6 +21,7 @@ class Item(BaseModel):
     meta: str = ""  # time, location, due date…
     flag: Literal["act", "warn", ""] = ""
     evidence: list[Evidence] = Field(default_factory=list)
+    origin: Literal["user_stated", "model_interpretation", ""] = ""  # for printed tasks: whose words the text is
 
 
 class Block(BaseModel):

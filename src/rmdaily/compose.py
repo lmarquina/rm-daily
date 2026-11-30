@@ -378,7 +378,8 @@ def plan_briefing(ctx: Context, flags: dict, writer: str) -> tuple[list[Block], 
         blocks.append(Block(kind="schedule", module="meetings", title="Today", items=items[:12], priority=1, reason="calendar events today"))
     pri = valid(llm_out["priorities"]) if llm_out else [{"text": c["text"], "evidence_ids": [c["id"]], "origin": "user_stated"} for c in carry[:5]]
     if mods.get("priorities", True) and pri:
-        items = [Item(text=p["text"] + ("" if p.get("origin") == "user_stated" else ""), meta=f"task.{k + 1}", evidence=evs(p["evidence_ids"])) for k, p in enumerate(pri[:5])]
+        items = [Item(text=p["text"], meta=f"task.{k + 1}", evidence=evs(p["evidence_ids"]),
+                      origin="user_stated" if p.get("origin") == "user_stated" else "model_interpretation") for k, p in enumerate(pri[:5])]
         blocks.append(Block(kind="checklist", module="priorities", title="Priorities", items=items, priority=1,
                             reason="carry-overs from handwriting + evidence-backed priorities"))
     if mods.get("updates", True) and emails:
