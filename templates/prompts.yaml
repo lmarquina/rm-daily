@@ -42,3 +42,37 @@ briefing:
   capture:
     - {id: briefing.top_task_done, text: "The one thing — done", type: check}
     - {id: briefing.capture_notes, text: "Notes & captures", type: sketch}
+
+# Reasoning steps: each prompt sits next to its output schema so it can move to a skill file later.
+reasoning:
+  todo_propose:
+    version: "todo_propose-1"
+    prompt: |
+      Luis handwrote new to-do items on his reMarkable to-do sheet, under the heading "{area_label}".
+      The lines below are transcriptions of his handwriting (one line = usually one item; [?] marks an unreadable word).
+      Turn them into to-do items for his list.
+
+      Rules:
+      - Keep his wording. Fix only obvious transcription noise (stray numbering, a dangling dash). Do not add detail, deadlines or steps.
+      - One item per line. Split a line only if it clearly holds two separate tasks joined by "and"/";". Skip a line that is empty or only [?].
+      - Pick section_id from the list below. If none fits, use the section whose kind is "other".
+      - Do not invent items that are not in the lines.
+
+      Sections (id: label, kind):
+      {sections}
+
+      Lines:
+      {lines}
+    schema:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            required: [text, section_id]
+            properties:
+              text: {type: string}
+              section_id: {type: string}
