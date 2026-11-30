@@ -1,0 +1,180 @@
+[
+  {
+    "id": "marcus.meditations.2.1",
+    "author": "Marcus Aurelius",
+    "work": "Meditations (The Thoughts of the Emperor Marcus Aurelius Antoninus)",
+    "locator": "II.1",
+    "translator": "George Long",
+    "edition_year": 1862,
+    "source_url": "https://www.gutenberg.org/ebooks/15877",
+    "text": "Begin the morning by saying to thyself, I shall meet with the busybody, the ungrateful, arrogant, deceitful, envious, unsocial. All these things happen to them by reason of their ignorance of what is good and evil. But I who have seen the nature of the good that it is beautiful, and of the bad that it is ugly, and the nature of him who does wrong, that it is akin to me; not [only] of the same blood or seed, but that it participates in [the same] intelligence and [the same] portion of the divinity, I can neither be injured by any of them, for no one can fix on me what is ugly, nor can I be angry with my kinsman, nor hate him.",
+    "themes": [
+      "morning_preparation",
+      "difficult_people",
+      "obstacles"
+    ],
+    "note": "Square brackets are Long's own editorial insertions, kept as printed."
+  },
+  {
+    "id": "marcus.meditations.4.3",
+    "author": "Marcus Aurelius",
+    "work": "Meditations (The Thoughts of the Emperor Marcus Aurelius Antoninus)",
+    "locator": "IV.3",
+    "translator": "George Long",
+    "edition_year": 1862,
+    "source_url": "https://www.gutenberg.org/ebooks/15877",
+    "text": "Men seek retreats for themselves, houses in the country, sea-shores, and mountains; and thou too art wont to desire such things very much. But this is altogether a mark of the most common sort of men, for it is in thy power whenever thou shalt choose to retire into thyself. For nowhere either with more quiet or more freedom from trouble does a man retire than into his own soul, particularly when he has within him such thoughts that by looking into them he is immediately in perfect tranquillity; and I affirm that tranquillity is nothing else than the good ordering of the mind.",
+    "themes": [
+      "travel_place",
+      "inner_retreat",
+      "calm"
+    ],
+    "note": "Opening of IV.3 only; the section continues."
+  },
+  {
+    "id": "marcus.meditations.4.17",
+    "author": "Marcus Aurelius",
+    "work": "Meditations (The Thoughts of the Emperor Marcus Aurelius Antoninus)",
+    "locator": "IV.17",
+    "translator": "George Long",
+    "edition_year": 1862,
+    "source_url": "https://www.gutenberg.org/ebooks/15877",
+    "text": "Do not act as if thou wert going to live ten thousand years. Death hangs over thee. While thou livest, while it is in thy power, be good.",
+    "themes": [
+      "time",
+      "mortality",
+      "action"
+    ]
+  },
+  {
+    "id": "marcus.meditations.5.20",
+    "author": "Marcus Aurelius",
+    "work": "Meditations (The Thoughts of the Emperor Marcus Aurelius Antoninus)",
+    "locator": "V.20 (excerpt)",
+    "translator": "George Long",
+    "edition_year": 1862,
+    "source_url": "https://www.gutenberg.org/ebooks/15877",
+    "text": "Now it is true that these may impede my action, but they are no impediments to my affects and disposition, which have the power of acting conditionally and changing: for the mind converts and changes every hindrance to its activity into an aid; and so that which is a hindrance is made a furtherance to an act; and that which is an obstacle on the road helps us on this road.",
+    "themes": [
+      "obstacles",
+      "adaptation"
+    ]
+  },
+  {
+    "id": "marcus.meditations.6.48",
+    "author": "Marcus Aurelius",
+    "work": "Meditations (The Thoughts of the Emperor Marcus Aurelius Antoninus)",
+    "locator": "VI.48",
+    "translator": "George Long",
+    "edition_year": 1862,
+    "source_url": "https://www.gutenberg.org/ebooks/15877",
+    "text": "When thou wishest to delight thyself, think of the virtues of those who live with thee; for instance, the activity of one, and the modesty of another, and the liberality of a third, and some other good quality of a fourth. For nothing delights so much as the examples of the virtues, when they are exhibited in the morals of those who live with us and present themselves in abundance, as far as is possible. Wherefore we must keep them before us.",
+    "themes": [
+      "gratitude",
+      "perspective",
+      "people"
+    ]
+  },
+  {
+    "id": "epictetus.enchiridion.1.opening",
+    "author": "Epictetus",
+    "work": "Enchiridion (The Encheiridion, or Manual)",
+    "locator": "Ench. 1 (first sentence)",
+    "translator": "George Long",
+    "edition_year": 1877,
+    "source_url": "https://www.gutenberg.org/ebooks/10661",
+    "text": "Of things some are in our power, and others are not.",
+    "themes": [
+      "dichotomy_of_control"
+    ]
+  },
+  {
+    "id": "epictetus.enchiridion.1.practice",
+    "author": "Epictetus",
+    "work": "Enchiridion (The Encheiridion, or Manual)",
+    "locator": "Ench. 1 (closing sentences)",
+    "translator": "George Long",
+    "edition_year": 1877,
+    "source_url": "https://www.gutenberg.org/ebooks/10661",
+    "text": "Straightway then practise saying to every harsh appearance: You are an appearance, and in no manner what you appear to be. Then examine it by the rules which you possess, and by this first and chiefly, whether it relates to the things which are in our power or to things which are not in our power; and if it relates to anything which is not in our power, be ready to say that it does not concern you.",
+    "themes": [
+      "dichotomy_of_control",
+      "evening_review",
+      "obstacles"
+    ]
+  },
+  {
+    "id": "epictetus.enchiridion.5",
+    "author": "Epictetus",
+    "work": "Enchiridion (The Encheiridion, or Manual)",
+    "locator": "Ench. 5 (first sentence)",
+    "translator": "George Long",
+    "edition_year": 1877,
+    "source_url": "https://www.gutenberg.org/ebooks/10661",
+    "text": "Men are disturbed not by the things which happen, but by the opinions about the things; for example, death is nothing terrible, for if it were it would have seemed so to Socrates; for the opinion about death that it is terrible, is the terrible thing.",
+    "themes": [
+      "judgment",
+      "obstacles",
+      "perspective"
+    ]
+  },
+  {
+    "id": "seneca.de_ira.3.36.sextius",
+    "author": "Seneca",
+    "work": "De Ira (Of Anger), Book III",
+    "locator": "III.36 (excerpt)",
+    "translator": "Aubrey Stewart",
+    "edition_year": 1889,
+    "source_url": "https://www.gutenberg.org/ebooks/64576",
+    "text": "The spirit ought to be brought up for examination daily. It was the custom of Sextius when the day was over, and he had betaken himself to rest, to inquire of his spirit: “What bad habit of yours have you cured to-day? what vice have you checked? in what respect are you better?” Anger will cease, and become more gentle, if it knows that every day it will have to appear before the judgment seat. What can be more admirable than this fashion of discussing the whole of the day’s events? how sweet is the sleep which follows this self-examination? how calm, how sound, and careless is it when our spirit has either received praise or reprimand, and when our secret inquisitor and censor has made his report about our morals?",
+    "themes": [
+      "evening_review",
+      "sleep",
+      "self_examination"
+    ]
+  },
+  {
+    "id": "seneca.de_ira.3.36.review",
+    "author": "Seneca",
+    "work": "De Ira (Of Anger), Book III",
+    "locator": "III.36 (excerpt, ends mid-sentence)",
+    "translator": "Aubrey Stewart",
+    "edition_year": 1889,
+    "source_url": "https://www.gutenberg.org/ebooks/64576",
+    "text": "I make use of this privilege, and daily plead my cause before myself: when the lamp is taken out of my sight, and my wife, who knows my habit, has ceased to talk, I pass the whole day in review before myself, and repeat all that I have said and done",
+    "themes": [
+      "evening_review",
+      "self_examination"
+    ],
+    "note": "Substring stops before the printed page marker {155}; show with a trailing ellipsis if displayed."
+  },
+  {
+    "id": "seneca.letters.28.1",
+    "author": "Seneca",
+    "work": "Moral Letters to Lucilius (Epistulae Morales), vol. 1, Loeb Classical Library",
+    "locator": "Ep. 28.1 (excerpt)",
+    "translator": "Richard Mott Gummere",
+    "edition_year": 1917,
+    "source_url": "https://en.wikisource.org/wiki/Moral_letters_to_Lucilius/Letter_28",
+    "text": "Are you surprised, as if it were a novelty, that after such long travel and so many changes of scene you have not been able to shake off the gloom and heaviness of your mind? You need a change of soul rather than a change of climate.",
+    "themes": [
+      "travel_place",
+      "self"
+    ]
+  },
+  {
+    "id": "seneca.letters.1.2-3",
+    "author": "Seneca",
+    "work": "Moral Letters to Lucilius (Epistulae Morales), vol. 1, Loeb Classical Library",
+    "locator": "Ep. 1.2-3 (excerpt)",
+    "translator": "Richard Mott Gummere",
+    "edition_year": 1917,
+    "source_url": "https://en.wikisource.org/wiki/Moral_letters_to_Lucilius/Letter_1",
+    "text": "Therefore, Lucilius, do as you write me that you are doing: hold every hour in your grasp. Lay hold of to-day’s task, and you will not need to depend so much upon to-morrow’s. While we are postponing, life speeds by. Nothing, Lucilius, is ours, except time.",
+    "themes": [
+      "time",
+      "priorities",
+      "morning_preparation"
+    ]
+  }
+]

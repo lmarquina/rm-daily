@@ -1,0 +1,454 @@
+"""Composer: context → plan (deterministic, explainable) → DocSpec (with LLM-written briefing text).
+
+Rules from docs/research/content-practices.md §3. User-stated facts (handwriting) are quoted verbatim and
+kept separate from model interpretation. Missing sources degrade the document; nothing is invented.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import yaml
+
+from . import llm, store
+from .config import REPO_ROOT, WorkspaceConfig
+from .models import Block, DocSpec, Evidence, Item
+
+PROMPTS = yaml.safe_load((REPO_ROOT / "templates" / "prompts.yaml").read_text())
+PASSAGES = json.loads((REPO_ROOT / "templates" / "passages.json").read_text())
+GALLERY_FILE = REPO_ROOT / "assets" / "letterhead" / "gallery.json"
+HIGH_STAKES = re.compile(r"workshop|pitch|present|interview|board|steering|keynote|deadline|review with|exec|offsite|demo", re.I)
+
+
+@dataclass
+class Context:
+    cfg: WorkspaceConfig
+    artifact_type: str
+    local_date: date
+    as_of: datetime
+    fetches: dict = field(default_factory=dict)  # source_id -> SourceResult
+    con: object = None
+
+    def recs(self, sid):
+        r = self.fetches.get(sid)
+        return r.records if r and r.status == "ok" else []
+
+    def status(self, sid):
+        r = self.fetches.get(sid)
+        return r.status if r else "skipped"
+
+
+def _local(ts: str | None, tz):
+    if not ts:
+        return None
+    try:
+        if len(ts) == 10:
+            return datetime.fromisoformat(ts).replace(tzinfo=tz)
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(tz)
+    except ValueError:
+        return None
+
+
+def day_events(ctx: Context, d: date) -> list[dict]:
+    tz = ctx.cfg.tz()
+    out = []
+    for r in ctx.recs("gcal"):
+        s, e = _local(r.get("starts_at"), tz), _local(r.get("ends_at"), tz)
+        if s and (s.date() == d or (e and s.date() < d < e.date()) or (e and s.date() < d and e.date() == d and e.time() > datetime.min.time())):
+            out.append({**r, "_start": s, "_end": e})
+    return sorted(out, key=lambda r: r["_start"])
+
+
+def day_flags(ctx: Context) -> dict:
+    d = ctx.local_date
+    cal_ok = ctx.status("gcal") in ("ok", "empty")
+    ev = day_events(ctx, d)
+    timed = [e for e in ev if not (e.get("data") or {}).get("all_day")]
+    f = {"calendar_known": cal_ok, "weekend": d.weekday() >= 5, "n_meetings": len(timed) if cal_ok else None,
+         "travel": cal_ok and any((e.get("data") or {}).get("is_travel") for e in ev),
+         "travel_tomorrow": cal_ok and any((e.get("data") or {}).get("is_travel") for e in day_events(ctx, d + timedelta(days=1))),
+         "heavy": cal_ok and len(timed) >= 6, "quiet": cal_ok and len(timed) == 0,
+         "high_stakes": cal_ok and any(HIGH_STAKES.search(e.get("title") or "") for e in timed)}
+    return f
+
+
+# ---------------- prior handwriting helpers ----------------
+
+def _ans(ctx: Context, pid: str, d: date):
+    return store.answer(ctx.con, ctx.cfg.workspace_id, pid, d.isoformat())
+
+
+def _text(o) -> str:
+    if not o or o["state"] not in ("answered", "checked"):
+        return ""
+    t = (o.get("transcription") or "").strip()
+    return t
+
+
+def _ev(o, note="") -> Evidence:
+    return Evidence(kind="observation", ref=o["id"], note=note or o["prompt_id"])
+
+
+WEEKDAY = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _rested(ctx: Context, pid: str) -> bool:
+    hist = store.prompt_history(ctx.con, ctx.cfg.workspace_id, pid, ctx.local_date.isoformat(), 2)
+    return len(hist) == 2 and all(h == "blank" for h in hist)
+
+
+def _prompt_block(p: dict, module: str, priority: int, reason: str, ctx: Context, **kw) -> Block:
+    title = p["text"]
+    if ctx.local_date.weekday() >= 5 and p.get("weekend_text"):
+        title = p["weekend_text"]
+    b = Block(kind="prompt", module=module, prompt_id=p["id"], title=kw.pop("title", title), input_type=kw.pop("input_type", p["type"]),
+              options=p.get("options", []), labels=p.get("labels", []), priority=priority, reason=reason, **kw)
+    return b
+
+
+def _pick_passage(ctx: Context, themes: list[str]) -> dict | None:
+    used = store.passages_used(ctx.con, ctx.cfg.workspace_id, (ctx.local_date - timedelta(days=14)).isoformat())
+    cands = [p for p in PASSAGES if p["id"] not in used]
+    for th in themes:
+        hit = [p for p in cands if any(th in t for t in p.get("themes", []))]
+        if hit:
+            return hit[ctx.local_date.toordinal() % len(hit)]
+    return cands[ctx.local_date.toordinal() % len(cands)] if cands else None
+
+
+def pick_letterhead(ctx: "Context", flags: dict) -> dict | None:
+    """Rotate the CC0 gallery: theme by artifact type, no repeat within 21 days, deterministic per date."""
+    if not ctx.cfg.layout.letterhead or not GALLERY_FILE.exists():
+        return None
+    gallery = json.loads(GALLERY_FILE.read_text())
+    since = (ctx.local_date - timedelta(days=21)).isoformat()
+    used = set()
+    for r in ctx.con.execute("SELECT plan_json FROM artifact WHERE workspace_id=? AND local_date>=? AND plan_json IS NOT NULL", (ctx.cfg.workspace_id, since)):
+        used.add(json.loads(r["plan_json"]).get("letterhead_id"))
+    theme = ctx.artifact_type
+    cands = [g for g in gallery if theme in g["themes"] and g["id"] not in used] or [g for g in gallery if theme in g["themes"]] or gallery
+    if ctx.artifact_type != "briefing" and flags.get("travel"):
+        cands = [g for g in cands if g["format"] == "band"] or cands  # bands keep travel-day workbooks to one page
+    return cands[(ctx.local_date.toordinal() * 7 + len(ctx.artifact_type)) % len(cands)]
+
+
+def _passage_block(p: dict) -> Block:
+    text = p["text"]
+    if len(text) > 330:  # contiguous sub-span from the start; ellipsis outside the quotation
+        cut = text[:330]
+        cut = cut[: max(cut.rfind(". "), cut.rfind("; ")) + 1] or cut
+        text = cut.strip() + " …"
+    attr = f"{p['author']}, {p['work'].split(' (')[0]} {p['locator']} · trans. {p['translator']} ({p['edition_year']})"
+    return Block(kind="passage", module="passage", passage_id=p["id"], text=text, attribution=attr, priority=3,
+                 reason="rotating public-domain passage matched to day themes; not repeated within 14 days")
+
+
+# ---------------- planners ----------------
+
+def plan_morning(ctx: Context, flags: dict) -> tuple[list[Block], dict]:
+    d, prev = ctx.local_date, ctx.local_date - timedelta(days=1)
+    P = {p["id"]: p for p in PROMPTS["morning"]["core"] + PROMPTS["morning"]["pool"]}
+    blocks: list[Block] = []
+    notes: dict = {"flags": flags}
+    blocks.append(_prompt_block(P["morning.energy_rating"], "checkin", 1, "core: fastest check-in first", ctx))
+    # intention, referencing last evening's own words
+    ref, ref_label, refs, ev = "", "", [], []
+    tf = _ans(ctx, "evening.tomorrow_first", prev)
+    ol = _ans(ctx, "evening.open_loops", prev)
+    if _text(tf):
+        ref, ref_label, refs, ev = _text(tf), f"You wrote, {WEEKDAY[prev.weekday()]} evening — first thing tomorrow", [tf["id"]], [_ev(tf)]
+    elif _text(ol):
+        first = [ln for ln in _text(ol).splitlines() if ln.strip()][:1]
+        if first:
+            ref, ref_label, refs, ev = first[0].lstrip("0123456789.) ").strip(), f"From your {WEEKDAY[prev.weekday()]} evening open loops", [ol["id"]], [_ev(ol)]
+    if not ref:
+        # an intention written yesterday morning but never reviewed that evening stays open: show it, don't drop it
+        pmi, pir = _ans(ctx, "morning.intention_primary", prev), _ans(ctx, "evening.intention_review", prev)
+        if _text(pmi) and not (pir and pir["state"] == "answered"):
+            ref = _text(pmi)[:140]
+            ref_label = f"Your intention {WEEKDAY[prev.weekday()]} morning, not yet reviewed — carry it, close it, or let it go"
+            refs, ev = [pmi["id"]], [_ev(pmi, "unreviewed intention from yesterday morning")]
+    blocks.append(_prompt_block(P["morning.intention_primary"], "intention", 1,
+                                "core: implementation intention" + ("; references prior handwriting" if ref else ""), ctx,
+                                reference=ref, reference_label=ref_label, refs=refs, evidence=ev))
+    blocks.append(_prompt_block(P["morning.ifthen_obstacle"], "obstacle", 1, "core: if-then plan (Gollwitzer & Sheeran 2006)", ctx))
+    blocks.append(_prompt_block(P["morning.control_sort"], "control", 1, "core: dichotomy of control (Enchiridion 1)", ctx))
+    # variable pool
+    prev_energy = _ans(ctx, "morning.energy_rating", prev)
+    low_prev = bool(prev_energy and prev_energy["state"] == "answered" and _rating(prev_energy) and _rating(prev_energy) <= 2)
+    worry = _text(_ans(ctx, "morning.control_sort", prev)) or _text(_ans(ctx, "evening.unsaid", prev))
+    missing_two = all(not store.effective_observations(ctx.con, ctx.cfg.workspace_id, None, (d - timedelta(days=k)).isoformat()) for k in (1, 2))
+    order = []
+    if flags.get("travel"):
+        order += [("morning.sleep_rating", "travel day"), ("morning.travel_anchor", "travel day")]
+    if low_prev:
+        order.append(("morning.sleep_rating", f"yesterday's energy rating was {_rating(prev_energy)}"))
+    if flags.get("high_stakes") and not flags["weekend"]:
+        order += [("morning.difficult_moment", "high-stakes event on calendar"), ("morning.premortem", "high-stakes event on calendar")]
+    if flags.get("heavy") and not flags.get("travel"):
+        order.append(("morning.time_guard", f"{flags['n_meetings']} meetings"))
+    if worry:
+        order.append(("morning.let_go", "a worry was written yesterday"))
+    if flags["weekend"]:
+        order += [("morning.person_to_help", "weekend"), ("morning.body", "weekend")]
+    if flags.get("quiet"):
+        order += [("morning.free_note", "no meetings today"), ("morning.body", "quiet day")]
+    order += [("morning.virtue_focus", "weekly rotation"), ("morning.person_to_help", "default rotation")]
+    limit = 0 if missing_two and store.effective_observations(ctx.con, ctx.cfg.workspace_id) else (1 if (flags.get("heavy") or flags.get("travel")) else 2)
+    picked, seen = [], set()
+    for pid, why in order:
+        if len(picked) >= limit or pid in seen:
+            continue
+        seen.add(pid)
+        if _rested(ctx, pid):
+            notes.setdefault("rested", []).append(pid)
+            continue
+        kw = {}
+        if pid == "morning.let_go" and worry:
+            kw = {"reference": worry.splitlines()[0][:140], "reference_label": "You wrote yesterday"}
+        picked.append(_prompt_block(P[pid], "variable", 2, why, ctx, **kw))
+    if missing_two:
+        notes["missing_two_days"] = True
+    # ratings first, open boxes last (rule 9)
+    rank = {"rating5": 0, "check": 1, "choice": 1, "line": 2, "ifthen": 3, "lines3": 3, "split2": 4, "box_s": 5, "box_m": 6, "sketch": 7}
+    blocks = sorted(blocks + picked, key=lambda b: (rank.get(b.input_type, 5), b.priority))
+    themes = ["travel"] if flags.get("travel") else (["obstacle"] if flags.get("high_stakes") else ["morning", "control"])
+    p = _pick_passage(ctx, themes)
+    if p:
+        blocks.append(_passage_block(p))
+        notes["passage_id"] = p["id"]
+    return blocks, notes
+
+
+def _rating(o):
+    try:
+        v = json.loads(o["value_json"]) if o.get("value_json") else None
+        return int(v) if v is not None else None
+    except (ValueError, TypeError):
+        return None
+
+
+def plan_evening(ctx: Context, flags: dict) -> tuple[list[Block], dict]:
+    d = ctx.local_date
+    P = {p["id"]: p for p in PROMPTS["evening"]["core"] + PROMPTS["evening"]["pool"]}
+    notes: dict = {"flags": flags}
+    blocks: list[Block] = []
+    intent = _ans(ctx, "morning.intention_primary", d)
+    if _text(intent):
+        blocks.append(_prompt_block(P["evening.intention_review"], "intention_review", 1, "core: compare against this morning's written intention", ctx,
+                                    reference=_text(intent), reference_label="This morning you wrote", refs=[intent["id"]], evidence=[_ev(intent)]))
+    else:
+        why = "morning page not captured yet" if intent is None else f"morning intention state: {intent['state']}"
+        blocks.append(_prompt_block(P["evening.intention_review"], "intention_review", 1, f"core; {why} — no intention inferred", ctx,
+                                    title=P["evening.intention_review"]["missing_text"], input_type="line"))
+    for pid in ("evening.went_well", "evening.do_differently", "evening.open_loops"):
+        blocks.append(_prompt_block(P[pid], pid.split(".")[1], 1, "core", ctx))
+    order = []
+    ifthen = _ans(ctx, "morning.ifthen_obstacle", d)
+    if _text(ifthen):
+        order.append(("evening.ifthen_followup", "this morning's if-then plan was written", {"reference": _text(ifthen)[:160], "reference_label": "Your plan this morning", "refs": [ifthen["id"]], "evidence": [_ev(ifthen)]}))
+    if flags.get("travel_tomorrow"):
+        order.append(("evening.travel_reset", "travel on tomorrow's calendar", {}))
+    if flags.get("high_stakes") or flags.get("travel"):
+        order.append(("evening.impression_test", "high-stakes or travel day", {}))
+    if flags.get("heavy"):
+        order.append(("evening.time_audit", f"{flags['n_meetings']} meetings", {}))
+    if flags["weekend"]:
+        order.append(("evening.three_good_things", "weekend", {}))
+    order += [("evening.mood_rating", "pairs with morning energy", {}), ("evening.gratitude_person", "rotation", {})]
+    picked, limit = [], (1 if flags.get("heavy") or flags.get("travel") else 2)
+    for pid, why, kw in order:
+        if len(picked) >= limit:
+            break
+        if _rested(ctx, pid):
+            notes.setdefault("rested", []).append(pid)
+            continue
+        picked.append(_prompt_block(P[pid], "variable", 2, why, ctx, **kw))
+    rank = {"rating5": 0, "check": 1, "choice": 1, "line": 2, "ifthen": 3, "lines3": 3, "split2": 4, "box_s": 5, "box_m": 6, "sketch": 7}
+    blocks = sorted(blocks + picked, key=lambda b: (0 if b.prompt_id == "evening.intention_review" else 1, rank.get(b.input_type, 5)))
+    # facts about the completed day (latest calendar), not interpretation
+    ev = day_events(ctx, d)
+    if ev:
+        items = [Item(text=e["title"], meta=e["_start"].strftime("%H:%M"), evidence=[Evidence(kind="source_record", ref=e.get("record_id", e["item_id"]))]) for e in ev[:8]]
+        blocks.insert(1, Block(kind="schedule", module="today_shape", title="Today, per your calendar", items=items, priority=3,
+                               reason="latest calendar for the completed day"))
+    p = _pick_passage(ctx, ["evening", "review"] if not flags.get("travel") else ["travel"])
+    if p:
+        blocks.append(_passage_block(p))
+        notes["passage_id"] = p["id"]
+    blocks.append(_prompt_block(P["evening.sketch"], "sketch", 2, "room for a freeform sketch or thought", ctx, min_height=96))
+    return blocks, notes
+
+
+BRIEF_SCHEMA = {"type": "object", "required": ["at_a_glance", "llm_work", "open_decisions", "priorities"], "properties": {
+    "at_a_glance": {"type": "object", "required": ["text", "evidence_ids"], "properties": {
+        "text": {"type": "string", "description": "2-3 plain sentences: the shape of the day and what matters most"},
+        "evidence_ids": {"type": "array", "items": {"type": "string"}}}},
+    "priorities": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["text", "evidence_ids", "origin"], "properties": {
+        "text": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        "origin": {"type": "string", "enum": ["user_stated", "model_interpretation"]}}}},
+    "llm_work": {"type": "array", "maxItems": 4, "items": {"type": "object", "required": ["text", "evidence_ids"], "properties": {
+        "text": {"type": "string", "description": "what was worked through / decided / left open"}, "evidence_ids": {"type": "array", "items": {"type": "string"}}}}},
+    "open_decisions": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["text", "evidence_ids"], "properties": {
+        "text": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}}}}}}}
+
+
+def plan_briefing(ctx: Context, flags: dict, writer: str) -> tuple[list[Block], dict]:
+    cfg, d = ctx.cfg, ctx.local_date
+    mods = cfg.artifacts["briefing"].modules
+    prev = d - timedelta(days=1)
+    notes: dict = {"flags": flags}
+    tz = cfg.tz()
+    events = day_events(ctx, d)
+    emails = [r for r in ctx.recs("gmail") if (r.get("data") or {}).get("action") in ("reply_needed", "decision_needed", "deadline")][:3]
+    sessions = ctx.recs("cc_sessions") + ctx.recs("cowork") + ctx.recs("chatgpt") + ctx.recs("claude_web")
+    # user-stated carry-overs from handwriting
+    carry = []
+    for pid, label in (("evening.open_loops", "evening open loops"), ("evening.tomorrow_first", "first thing tomorrow")):
+        o = _ans(ctx, pid, prev)
+        for ln in [x.strip().lstrip("0123456789.) ").strip() for x in _text(o).splitlines() if x.strip()]:
+            carry.append({"id": o["id"], "text": ln, "label": label})
+    mi = _ans(ctx, "morning.intention_primary", prev)
+    ir = _ans(ctx, "evening.intention_review", prev)
+    if _text(mi) and ir and ir["state"] == "answered" and (json.loads(ir["value_json"] or "null") in ("partly", "not today")):
+        carry.append({"id": mi["id"], "text": _text(mi), "label": f"intention marked '{json.loads(ir['value_json'])}'"})
+    evidence_pool = {}
+    for r in events:
+        evidence_pool[r["record_id"]] = {"type": "calendar", "title": r["title"], "start": r["_start"].isoformat(), "end": r["_end"].isoformat() if r["_end"] else None,
+                                         "location": (r.get("data") or {}).get("location"), "prep": r.get("excerpt")}
+    for r in emails:
+        evidence_pool[r["record_id"]] = {"type": "email", "subject": r["title"], "summary": r["excerpt"], **(r.get("data") or {})}
+    for r in sessions:
+        evidence_pool[r["record_id"]] = {"type": "llm_session", "tool": (r.get("data") or {}).get("tool", "Claude Code"), "title": r["title"], "prompts": r["excerpt"][:1200],
+                                         "last_reply": (r.get("data") or {}).get("assistant_tail", "")[:300]}
+    for c in carry:
+        evidence_pool[c["id"]] = {"type": "handwriting_user_stated", "text": c["text"], "label": c["label"]}
+    llm_out, usage = None, {}
+    if writer == "claude_cli" and evidence_pool:
+        prompt = ("You write parts of Luis's printed daily briefing for "
+                  f"{WEEKDAY[d.weekday()]} {d.isoformat()} (timezone {cfg.timezone}). Tone: {cfg.tone}. "
+                  "Use ONLY the evidence below; cite evidence ids for every item; if evidence is thin, write less. "
+                  "Never invent meetings, people, feelings, or deadlines. Handwriting items are Luis's own words: keep their meaning, "
+                  "mark them origin=user_stated. Priorities: at most 5, most important first; prefer user-stated carry-overs. "
+                  "llm_work: what he worked through with his AI tools (Claude Code, Cowork, ChatGPT — name the tool), decisions made, questions left open, from the session excerpts. "
+                  "open_decisions: only real unresolved decisions visible in evidence. Short lines; no exclamation marks.\n\n"
+                  f"Interests: {cfg.interests}. Standing priorities: {cfg.priorities}.\n"
+                  f"Day flags: {json.dumps(flags)}\nEVIDENCE:\n{json.dumps(evidence_pool, ensure_ascii=False, default=str)[:24000]}")
+        try:
+            r = llm.run_claude(prompt, BRIEF_SCHEMA, model=cfg.model.compose_model, claude_bin=cfg.model.claude_bin,
+                               workdir=cfg.state_dir / "llm-work", tools=[], max_turns=3, timeout=cfg.model.timeout_seconds)
+            llm_out, usage = r.data, {"model": r.model, "usage": r.usage, "cost_usd_estimate": r.cost_usd_estimate,
+                                      "seconds": r.duration_s, "credential_expires_at": r.credential_expires_at}
+        except llm.LLMError as e:
+            notes["writer_error"] = str(e)[:300]
+    notes["writer_usage"] = usage
+
+    def evs(ids):
+        out = []
+        for i in ids or []:
+            if i in evidence_pool:
+                kind = "observation" if evidence_pool[i]["type"].startswith("handwriting") else "source_record"
+                out.append(Evidence(kind=kind, ref=i))
+        return out
+
+    def valid(items):
+        return [x for x in items or [] if evs(x.get("evidence_ids"))]
+
+    blocks: list[Block] = []
+    if mods.get("at_a_glance", True):
+        if llm_out and evs(llm_out["at_a_glance"].get("evidence_ids")):
+            blocks.append(Block(kind="paragraph", module="at_a_glance", title="At a glance", text=llm_out["at_a_glance"]["text"],
+                                evidence=evs(llm_out["at_a_glance"]["evidence_ids"]), reason="LLM summary over cited evidence", priority=1))
+        elif ctx.status("gcal") in ("ok", "empty"):
+            n = len([e for e in events if not (e.get("data") or {}).get("all_day")])
+            first = next((e for e in events if not (e.get("data") or {}).get("all_day")), None)
+            txt = f"{n} calendar event{'s' if n != 1 else ''} today" + (f", the first at {first['_start']:%H:%M}." if first else ".")
+            blocks.append(Block(kind="paragraph", module="at_a_glance", title="At a glance", text=txt, reason="deterministic fallback", priority=1))
+    if mods.get("meetings", True) and events:
+        items = []
+        for e in events:
+            data = e.get("data") or {}
+            meta = "all day" if data.get("all_day") else f"{e['_start']:%H:%M}" + (f"–{e['_end']:%H:%M}" if e.get("_end") and (e['_end'] - e['_start']).seconds >= 5400 else "")
+            title = e["title"] + (f" — {data['location']}" if data.get("location") and len(data["location"]) < 40 else "")
+            items.append(Item(text=title, meta=meta, flag="act" if e.get("excerpt") else "",
+                              evidence=[Evidence(kind="source_record", ref=e["record_id"])]))
+        blocks.append(Block(kind="schedule", module="meetings", title="Today", items=items[:12], priority=1, reason="calendar events today"))
+    pri = valid(llm_out["priorities"]) if llm_out else [{"text": c["text"], "evidence_ids": [c["id"]], "origin": "user_stated"} for c in carry[:5]]
+    if mods.get("priorities", True) and pri:
+        items = [Item(text=p["text"] + ("" if p.get("origin") == "user_stated" else ""), meta=f"task.{k + 1}", evidence=evs(p["evidence_ids"])) for k, p in enumerate(pri[:5])]
+        blocks.append(Block(kind="checklist", module="priorities", title="Priorities", items=items, priority=1,
+                            reason="carry-overs from handwriting + evidence-backed priorities"))
+    if mods.get("updates", True) and emails:
+        blocks.append(Block(kind="list", module="updates", title="Needs a reply or decision", priority=2, reason="Gmail threads flagged actionable (max 3)",
+                            items=[Item(text=f"{r['title']} — {r['excerpt']}", meta=f"{(r.get('data') or {}).get('from', '')} · {(r.get('data') or {}).get('action', '').replace('_', ' ')}",
+                                        flag="act", evidence=[Evidence(kind="source_record", ref=r["record_id"])]) for r in emails]))
+    if mods.get("llm_work", True) and llm_out and valid(llm_out["llm_work"]):
+        blocks.append(Block(kind="list", module="llm_work", title="Yesterday with your AI tools", priority=2,
+                            reason="Claude Code + Cowork local sessions + ChatGPT export, as covered (see coverage line)",
+                            items=[Item(text=x["text"], evidence=evs(x["evidence_ids"])) for x in valid(llm_out["llm_work"])]))
+    if mods.get("open_decisions", True) and llm_out and valid(llm_out["open_decisions"]):
+        blocks.append(Block(kind="list", module="open_decisions", title="Open decisions", priority=3, reason="unresolved decisions in evidence",
+                            items=[Item(text=x["text"], evidence=evs(x["evidence_ids"])) for x in valid(llm_out["open_decisions"])]))
+    blocks.append(Block(kind="status", module="coverage", text=coverage_line(ctx), priority=1, reason="source coverage disclosure"))
+    if mods.get("capture", True):
+        blocks.append(Block(kind="notes", module="capture", prompt_id="briefing.capture_notes", title="Notes & captures", min_height=100, priority=2,
+                            reason="writable capture space"))
+    return blocks, notes
+
+
+LABELS = {"gcal": "Calendar", "gmail": "Gmail", "cc_sessions": "Claude Code", "cowork": "Cowork", "chatgpt": "ChatGPT", "claude_web": "claude.ai", "handwriting": "Handwriting"}
+
+
+def coverage_line(ctx: Context) -> str:
+    parts = []
+    for sid in ctx.cfg.artifacts[ctx.artifact_type].sources:
+        if sid in ("handwriting", "prior"):
+            continue
+        st = ctx.status(sid)
+        n = len(ctx.recs(sid))
+        r = ctx.fetches.get(sid)
+        stale = " — " + r.detail.split(" — ")[0] if r is not None and r.detail and (st != "ok" or "partial" in r.detail) and sid in ("chatgpt", "claude_web") else ""
+        parts.append(f"{LABELS.get(sid, sid)} {'ok (' + str(n) + ')' if st == 'ok' else ('none found' if st == 'empty' else st)}{stale}")
+    
+    return f"Sources as of {ctx.as_of:%a %H:%M}: " + " · ".join(parts)
+
+
+def compose(ctx: Context, artifact_id: str, revision: int, profile: str) -> tuple[DocSpec, dict]:
+    flags = day_flags(ctx)
+    writer = ctx.cfg.model.backend
+    t = ctx.artifact_type
+    if t == "morning":
+        blocks, notes = plan_morning(ctx, flags)
+        title_kind = "Morning"
+    elif t == "evening":
+        blocks, notes = plan_evening(ctx, flags)
+        title_kind = "Evening"
+    else:
+        blocks, notes = plan_briefing(ctx, flags, writer)
+        title_kind = "Briefing"
+    d = ctx.local_date
+    sub = [f"Week {d.isocalendar().week}", ctx.cfg.timezone.split("/")[-1].replace("_", " ")]
+    if flags["n_meetings"] is not None:
+        sub.append(f"{flags['n_meetings']} meeting{'s' if flags['n_meetings'] != 1 else ''}")
+    elif any(sc.enabled for sc in ctx.cfg.sources if sc.provider == "google_calendar"):
+        sub.append("calendar unavailable")  # enabled but failed; a disabled source is not "missing"
+    if flags.get("travel"):
+        sub.append("travel day")
+    if profile != "prod":
+        sub.append(f"{profile.upper()} PROFILE")
+    page_limit = ctx.cfg.artifacts[t].page_limit
+    if t != "briefing" and (flags.get("travel") or flags.get("heavy")):
+        page_limit = 1
+    spec = DocSpec(workspace_id=ctx.cfg.workspace_id, artifact_type=t, artifact_id=artifact_id, local_date=d.isoformat(),
+                   revision=revision, title=f"{WEEKDAY[d.weekday()]}, {d.day} {d:%B}", subtitle=" · ".join(sub),
+                   as_of=ctx.as_of.isoformat(timespec="minutes"), page_limit=page_limit, profile=profile, blocks=blocks,
+                   composer=f"rules+{writer}:{ctx.cfg.model.compose_model}" if t == "briefing" else "rules")
+    lh = pick_letterhead(ctx, flags)
+    if lh:
+        spec.letterhead = lh
+        notes["letterhead_id"] = lh["id"]
+    notes["title_kind"] = title_kind
+    return spec, notes

@@ -1,0 +1,44 @@
+# Stable semantic prompt IDs. Editable. Source: docs/research/content-practices.md §3.
+# input types: rating5, check, choice (options), line, lines3, box_s, box_m, sketch, ifthen, split2
+template_version: "prompts-1"
+morning:
+  core:
+    - {id: morning.energy_rating, text: "Energy right now", type: rating5}
+    - {id: morning.intention_primary, text: "The one thing that would make today a good day", type: line,
+       weekend_text: "What would make today restful or good?"}
+    - {id: morning.ifthen_obstacle, text: "Most likely obstacle today, and my plan", type: ifthen}
+    - {id: morning.control_sort, text: "One worry — what's mine to act on, and what isn't?", type: split2, labels: ["Mine to act on", "Not mine"]}
+  pool:
+    - {id: morning.sleep_rating, text: "Sleep last night", type: rating5, when: [travel, low_energy_prev]}
+    - {id: morning.difficult_moment, text: "Which conversation may be hard? How do I want to show up?", type: box_s, when: [high_stakes], not_on: [weekend]}
+    - {id: morning.premortem, text: "It's evening and today went badly. The most likely reason?", type: line, when: [high_stakes], not_on: [weekend]}
+    - {id: morning.travel_anchor, text: "One routine I'll keep wherever I am today", type: line, when: [travel]}
+    - {id: morning.time_guard, text: "The block of time I'll protect, and from what", type: line, when: [heavy], not_on: [travel]}
+    - {id: morning.virtue_focus, text: "Today I'll practise", type: choice, options: [patience, honesty, courage, moderation]}
+    - {id: morning.person_to_help, text: "One person I can make things easier for today", type: line, when: [weekend, any]}
+    - {id: morning.let_go, text: "Something outside my control I'll stop rehearsing", type: line, when: [prior_worry]}
+    - {id: morning.body, text: "Movement planned today", type: line, when: [weekend, quiet]}
+    - {id: morning.free_note, text: "Anything on my mind", type: sketch, when: [quiet]}
+evening:
+  core:
+    - {id: evening.intention_review, text: "This morning's intention", type: choice, options: [done, partly, not today],
+       missing_text: "Today's main intention, looking back"}
+    - {id: evening.went_well, text: "What went well, and my part in it", type: line}
+    - {id: evening.do_differently, text: "What I'd do differently tomorrow", type: line}
+    - {id: evening.open_loops, text: "Open loops for tomorrow — each with a next step", type: lines3}
+  pool:
+    - {id: evening.mood_rating, text: "How the day felt overall", type: rating5, when: [any]}
+    - {id: evening.ifthen_followup, text: "Did this morning's if-then plan fire? What happened?", type: line, when: [ifthen_answered]}
+    - {id: evening.three_good_things, text: "Three good things today, and why each happened", type: lines3, when: [weekend, any], max_per_week: 3}
+    - {id: evening.gratitude_person, text: "Someone whose qualities I noticed today", type: line, when: [any]}
+    - {id: evening.control_check, text: "What did I try to control that wasn't mine?", type: line, when: [heavy, travel]}
+    - {id: evening.impression_test, text: "A harsh impression today — is it within my power?", type: box_s, when: [high_stakes, travel]}
+    - {id: evening.unsaid, text: "Anything still weighing on me (only if useful)", type: box_m, when: [prior_worry], max_per_week: 2}
+    - {id: evening.travel_reset, text: "Where I'll be tomorrow, and what I need for the trip", type: line, when: [travel_tomorrow]}
+    - {id: evening.time_audit, text: "Where did the day's time actually go?", type: sketch, when: [heavy, quiet]}
+    - {id: evening.tomorrow_first, text: "The first thing I'll do tomorrow", type: line, when: [many_open_loops]}
+    - {id: evening.sketch, text: "Freeform — a sketch, map or thought", type: sketch, when: [any]}
+briefing:
+  capture:
+    - {id: briefing.top_task_done, text: "The one thing — done", type: check}
+    - {id: briefing.capture_notes, text: "Notes & captures", type: sketch}
