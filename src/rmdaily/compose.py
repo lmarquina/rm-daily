@@ -417,11 +417,109 @@ def coverage_line(ctx: Context) -> str:
     return f"Sources as of {ctx.as_of:%a %H:%M}: " + " · ".join(parts)
 
 
+# ---------------- to-do sheet ----------------
+
+TODO_PAGE_LIMIT = 3
+
+
+def _todo_note(it, today: date) -> str:
+    if it.due is not None:
+        if it.due < today:
+            return f"overdue {it.due:%b %-d}"
+        return "due today" if it.due == today else f"due {it.due:%a %-d}"
+    return f"carried {it.carried}×" if it.carried else ""
+
+
+def plan_todo(ctx: Context) -> tuple[list[Block], dict]:
+    """Page 1: today's list by area and section. Page 2: everything else (pull into today / done), then write-in lines.
+
+    Deterministic: no model call. Reads the to-do file only; carry-over has already been applied by the pipeline."""
+    from . import todo as todo_mod
+
+    today = ctx.local_date
+    t = todo_mod.load(todo_mod.path_for(ctx.cfg.project_root))
+    today_items = t.today_list(today, ctx.cfg.todo.max_today)
+    today_ids = {i.id for i in today_items}
+    order = t.section_order()
+    rest = [i for i in t.items if i.status == "open" and i.id not in today_ids]
+    rest.sort(key=lambda i: (i.due or date.max, -i.carried, order.get(i.section, len(order)), i.id))
+    notes = {"todo_rev": t.rev, "today_ids": sorted(today_ids), "backlog_ids": [i.id for i in rest]}
+    blocks: list[Block] = []
+    carried = sum(1 for i in today_items if i.carried)
+    head = f"{len(today_items)} for today" + (f" · {carried} carried over" if carried else "")
+    blocks.append(Block(kind="status", module="todo.summary", text=head if today_items else
+                        "Nothing planned for today yet. Tick 'today' next to an item on page 2 to pull it in.",
+                        priority=1, reason="today's list size"))
+
+    def grouped(items, boxes_for, module, priority, first_extra=None):
+        out = []
+        for area in t.areas:
+            for sec in area.sections:
+                its = [i for i in items if i.section == sec.id]
+                if not its:
+                    continue
+                b = Block(kind="todo", module=module, title=f"{area.label} · {sec.label}", priority=priority,
+                          reason=f"open items in {sec.id}",
+                          items=[Item(text=i.text, todo_id=i.id, boxes=boxes_for(i), meta=_todo_note(i, today)) for i in its])
+                out.append(b)
+        if out and first_extra:
+            for k, v in first_extra.items():
+                setattr(out[0], k, v)
+        return out
+
+    blocks += grouped(today_items, lambda i: ["done"] + (["misread"] if i.origin == "tablet" and i.needs_review else []), "todo.today", 1)
+    back = grouped(rest, lambda i: ["today", "done"], "todo.backlog", 3, {"page_break_before": True, "labels": ["today", "done"]})
+    blocks += back
+    new = [Block(kind="prompt", module="todo.new", prompt_id=pid, input_type="lines3", title=title, priority=1, reason="write-in lines for new items",
+                 page_break_before=not back and k == 0)
+           for k, (pid, title) in enumerate((("todo.new.work", "New — work"), ("todo.new.personal", "New — personal")))]
+    blocks += new
+    return blocks, notes
+
+
+def fit_todo(spec: DocSpec, direction: str, notes: dict) -> DocSpec:
+    """Keep the sheet within TODO_PAGE_LIMIT pages by dropping the lowest-priority backlog items, with an 'N more' note."""
+    from .render.pdf import STYLES, Layout, _fonts, paginate
+
+    _fonts()
+    lay = Layout(spec, STYLES[direction])
+    backlog = list(notes.get("backlog_ids", []))
+    hidden: list[str] = []
+    while True:
+        pages, _ = paginate(lay, spec.blocks, 99)
+        if len(pages) <= TODO_PAGE_LIMIT or not backlog:
+            break
+        victim = backlog.pop()  # least urgent: no due date, least carried, last section
+        hidden.append(victim)
+        for b in [b for b in spec.blocks if b.module == "todo.backlog"]:
+            b.items = [it for it in b.items if it.todo_id != victim]
+        keep = [b for b in spec.blocks if not (b.module == "todo.backlog" and not b.items)]
+        first_back = next((b for b in keep if b.module == "todo.backlog"), None)
+        if first_back and not first_back.page_break_before:
+            first_back.page_break_before, first_back.labels = True, ["today", "done"]
+        spec.blocks = keep
+        more = next((b for b in spec.blocks if b.module == "todo.more"), None)
+        if more is None:
+            idx = max((k for k, b in enumerate(spec.blocks) if b.module == "todo.backlog"), default=None)
+            more = Block(kind="status", module="todo.more", priority=1, reason="backlog items not shown to keep the sheet short")
+            spec.blocks.insert(idx + 1 if idx is not None else len(spec.blocks) - 2, more)
+        more.text = f"{len(hidden)} more not shown — see the to-do list on the Mac or in Claude."
+    if not any(b.module == "todo.backlog" for b in spec.blocks):
+        nb = next((b for b in spec.blocks if b.module in ("todo.more", "todo.new")), None)
+        if nb:
+            nb.page_break_before = True
+    notes["hidden_ids"] = hidden
+    return spec
+
+
 def compose(ctx: Context, artifact_id: str, revision: int, profile: str) -> tuple[DocSpec, dict]:
     flags = day_flags(ctx)
     writer = ctx.cfg.model.backend
     t = ctx.artifact_type
-    if t == "morning":
+    if t == "todo":
+        blocks, notes = plan_todo(ctx)
+        title_kind = "To-do"
+    elif t == "morning":
         blocks, notes = plan_morning(ctx, flags)
         title_kind = "Morning"
     elif t == "evening":
@@ -441,13 +539,17 @@ def compose(ctx: Context, artifact_id: str, revision: int, profile: str) -> tupl
     if profile != "prod":
         sub.append(f"{profile.upper()} PROFILE")
     page_limit = ctx.cfg.artifacts[t].page_limit
-    if t != "briefing" and (flags.get("travel") or flags.get("heavy")):
+    if t == "todo":
+        page_limit = TODO_PAGE_LIMIT
+    elif t != "briefing" and (flags.get("travel") or flags.get("heavy")):
         page_limit = 1
     spec = DocSpec(workspace_id=ctx.cfg.workspace_id, artifact_type=t, artifact_id=artifact_id, local_date=d.isoformat(),
                    revision=revision, title=f"{WEEKDAY[d.weekday()]}, {d.day} {d:%B}", subtitle=" · ".join(sub),
                    as_of=ctx.as_of.isoformat(timespec="minutes"), page_limit=page_limit, profile=profile, blocks=blocks,
                    composer=f"rules+{writer}:{ctx.cfg.model.compose_model}" if t == "briefing" else "rules")
-    lh = pick_letterhead(ctx, flags)
+    if t == "todo":
+        spec = fit_todo(spec, ctx.cfg.layout.direction, notes)
+    lh = pick_letterhead(ctx, flags) if t != "todo" else None  # the list gets the room
     if lh:
         spec.letterhead = lh
         notes["letterhead_id"] = lh["id"]
