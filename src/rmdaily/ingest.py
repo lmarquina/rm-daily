@@ -281,7 +281,7 @@ def _save_extraction(con, cfg, art, pr, fields, data, extractor, prior):
                         db.insert(con, "correction", c)
                         con.execute("UPDATE observation SET needs_review=0 WHERE id=?", (oid,))
             new_ids[pid] = oid
-        derive_memory(con, cfg, art, new_ids, data)
+        derive_memory(con, cfg, art, new_ids, data, page_key=pr["page_key"])
 
 
 def _lines(t: str) -> list[str]:
@@ -309,8 +309,11 @@ def _printed_origin(art: dict, pid: str) -> str:
     return "model_interpretation"
 
 
-def derive_memory(con, cfg, art, obs_ids: dict, data: dict):
-    """Map field observations to memory items with stable semantic keys; supersede older items with the same key."""
+def derive_memory(con, cfg, art, obs_ids: dict, data: dict, page_key: str | None = None):
+    """Map field observations to memory items with stable semantic keys; supersede older items with the same key.
+
+    With page_key (a fresh extraction of that page), model inferences are keyed per page, and earlier inferences for
+    the same page that this extraction no longer makes are retired. Without it (a user correction), inferences are left alone."""
     ws, d = cfg.workspace_id, art["local_date"]
     by = {f["prompt_id"]: f for f in data["fields"]}
     items: list[tuple[str, str, str, str | None, str, str]] = []  # (key, kind, text, status, origin, prompt_id)
@@ -356,8 +359,9 @@ def derive_memory(con, cfg, art, obs_ids: dict, data: dict):
             db.insert(con, "memory_item", {**dict(cur), "id": nid, "status": ir["value"], "created_at": db.now_utc(),
                                             "source_refs_json": {"status_from": obs_ids.get("evening.intention_review")}})
             con.execute("UPDATE memory_item SET superseded_by=? WHERE id=?", (nid, cur["id"]))
+    interp_prefix = f"{d}:{art['type']}:{page_key}:interp:" if page_key else f"{d}:{art['type']}:interp:"
     for k, it in enumerate(data.get("interpretation") or []):
-        add(f"{d}:{art['type']}:interp:{k}", it["kind"] if it["kind"] != "note" else "note", it["text"], "open" if it["kind"] in ("open_loop", "concern") else None,
+        add(f"{interp_prefix}{k}", it["kind"] if it["kind"] != "note" else "note", it["text"], "open" if it["kind"] in ("open_loop", "concern") else None,
             (it.get("evidence_prompt_ids") or [""])[0], origin="model_interpretation")
     keys_now = {i[0] for i in items}
     page_pids = set(obs_ids)
@@ -366,6 +370,11 @@ def derive_memory(con, cfg, art, obs_ids: dict, data: dict):
         src = json.loads(r["source_refs_json"] or "{}")
         vanished = (src.get("prompt_id") in page_pids and r["semantic_key"] not in keys_now and r["kind"] != "intention"
                     and r["origin"] == "user_stated" and src.get("artifact_id") == art["id"])
+        if page_key and r["origin"] == "model_interpretation" and r["semantic_key"] not in keys_now and src.get("artifact_id") == art["id"]:
+            # this page was re-read: inferences from its earlier reading that were not repeated are stale.
+            # Legacy keys (before per-page keys) are retired on the artifact's next extraction; they are regenerable.
+            key = r["semantic_key"]
+            vanished = vanished or key.startswith(interp_prefix) or key.startswith(f"{d}:{art['type']}:interp:")
         if r["semantic_key"] in keys_now or vanished:
             con.execute("UPDATE memory_item SET superseded_by=? WHERE id=?", ("pending", r["id"]))
     for key, kind, text, status, origin, pid in items:

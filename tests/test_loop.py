@@ -266,6 +266,24 @@ def test_printed_task_keeps_composer_origin(cfg, cloud, extractor):
     t = store.memory(con, cfg.workspace_id, D.isoformat(), ("task",))
     assert len(t) == 1 and t[0]["origin"] == "model_interpretation"
 
+
+def test_reextraction_retires_inferences_it_no_longer_makes(cfg, cloud, extractor):
+    a, doc = _publish_evening(cfg, cloud)
+    lb = manifest_fields(a["pdf"])["evening.went_well"]["bbox_pt"]
+    rm1 = cloud.write(doc["id"], 0, F.write_text("long walk", lb[0] + 14, lb[1] + 24))["rm"]
+    extractor.expect(rm1, {"evening.went_well": {"state": "answered", "transcription": "long walk"},
+                           "__interpretation__": [{"kind": "open_loop", "text": "invented doubt A", "evidence_prompt_ids": ["evening.went_well"]},
+                                                  {"kind": "concern", "text": "invented doubt B", "evidence_prompt_ids": ["evening.went_well"]}]})
+    ingest(cfg, "test", force=True)
+    con = open_db(cfg)
+    texts = lambda: {m["text"] for m in store.memory(con, cfg.workspace_id, D.isoformat()) if m["origin"] == "model_interpretation"}  # noqa: E731
+    assert texts() == {"invented doubt A", "invented doubt B"}
+    rm2 = cloud.write(doc["id"], 0, F.write_text("long walk home", lb[0] + 14, lb[1] + 24))["rm"]
+    extractor.expect(rm2, {"evening.went_well": {"state": "answered", "transcription": "long walk home"},
+                           "__interpretation__": [{"kind": "note", "text": "invented note C", "evidence_prompt_ids": ["evening.went_well"]}]})
+    ingest(cfg, "test", force=True)
+    assert texts() == {"invented note C"}
+
 def test_inserted_and_reordered_pages_keep_identity(cfg, cloud, extractor):
     a, doc = _publish_evening(cfg, cloud)
     b = manifest_fields(a["pdf"])["evening.went_well"]["bbox_pt"]
