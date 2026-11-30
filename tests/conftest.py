@@ -27,6 +27,7 @@ def cfg(tmp_path) -> WorkspaceConfig:
                  "remarkable_folder": "PyTest/{yyyy}-{mm}"})
     data["model"]["backend"] = "none"
     data["schedule"]["stability_window_seconds"] = 0
+    data["todo"]["enabled"] = False  # to-do tests opt in (see test_todo_sheet.py)
     for s in data["sources"]:
         if s["provider"] in ("google_calendar", "gmail", "claude_code_sessions", "cowork_sessions", "chatgpt_export", "claude_export"):
             s["enabled"] = False

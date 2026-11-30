@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 CONFIG_SCHEMA_VERSION = 1
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-ArtifactType = Literal["briefing", "morning", "evening"]
-ARTIFACT_TYPES: tuple[ArtifactType, ...] = ("briefing", "morning", "evening")
+ArtifactType = Literal["briefing", "morning", "evening", "todo"]
+ARTIFACT_TYPES: tuple[ArtifactType, ...] = ("briefing", "morning", "evening", "todo")
 
 
 class SourceBinding(BaseModel):

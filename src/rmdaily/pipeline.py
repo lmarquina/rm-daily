@@ -13,7 +13,7 @@ from .config import WorkspaceConfig
 from .render.pdf import TEMPLATE_VERSION, render_doc, render_previews
 from .sources.adapters import ADAPTERS, SourceResult, Window
 
-LABEL = {"briefing": "Briefing", "morning": "Morning", "evening": "Evening"}
+LABEL = {"briefing": "Briefing", "morning": "Morning", "evening": "Evening", "todo": "To-do"}
 
 
 def open_db(cfg: WorkspaceConfig):
@@ -93,6 +93,8 @@ def generate(cfg: WorkspaceConfig, profile: str, types: list[str], local_date: d
                     continue
                 todo.append(("new", t, rev))
             need = [t for mode, t, _ in todo if mode == "new"]
+            if any(t in ("todo", "briefing") for t in need):
+                _carry_todo(cfg, local_date, log)
             fetches = fetch_sources(con, cfg, rid, need, local_date, as_of) if need else {}
             for sid, r in fetches.items():
                 report["sources"][sid] = {"status": r.status, "records": len(r.records), "detail": r.detail}
@@ -119,6 +121,30 @@ def generate(cfg: WorkspaceConfig, profile: str, types: list[str], local_date: d
     report["run_id"] = rid
     report["log"] = log
     return report
+
+
+def _carry_todo(cfg: WorkspaceConfig, local_date: date, log: list) -> None:
+    """At the day's first generation, move open items planned for earlier days to today (idempotent per day)."""
+    from . import todo
+
+    if not cfg.todo.enabled:
+        return
+    path = todo.path_for(cfg.project_root)
+    if not path.exists():
+        log.append(f"todo: no to-do file at {path}")
+        return
+    for _ in range(3):  # a Claude session may be editing the file at the same moment
+        t = todo.load(path)
+        moved = t.carry_over(local_date, via="app")
+        if not moved:
+            return
+        try:
+            todo.save(path, t)
+            log.append(f"todo: carried {len(moved)} open item(s) to {local_date}")
+            return
+        except todo.RevConflict:
+            continue
+    log.append("todo: carry-over skipped, the file kept changing")
 
 
 def _rm_path(art) -> str | None:

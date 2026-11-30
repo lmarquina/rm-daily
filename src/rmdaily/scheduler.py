@@ -21,7 +21,11 @@ from zoneinfo import ZoneInfo
 from . import db, llm, remarkable
 from .config import REPO_ROOT, WorkspaceConfig, default_config_path, load_config, save_config
 
-CUTOFF = {"briefing": time(12, 0), "morning": time(12, 0), "evening": time(23, 59)}
+CUTOFF = {"briefing": time(12, 0), "morning": time(12, 0), "evening": time(23, 59), "todo": time(12, 0)}
+
+
+def _active(cfg: WorkspaceConfig, t: str, a) -> bool:
+    return a.enabled and (t != "todo" or cfg.todo.enabled)
 
 
 def label(profile: str) -> str:
@@ -47,7 +51,7 @@ def due(cfg: WorkspaceConfig, con, now: datetime) -> list[str]:
     today = now.date()
     out = []
     for t, a in cfg.artifacts.items():
-        if not a.enabled:
+        if not _active(cfg, t, a):
             continue
         start = datetime.combine(today, a.ready_at, now.tzinfo) - timedelta(minutes=cfg.schedule.lead_minutes)
         end = datetime.combine(today, CUTOFF[t], now.tzinfo)
@@ -102,6 +106,8 @@ def next_runs(cfg: WorkspaceConfig, now: datetime | None = None) -> list[dict]:
     now = now or datetime.now(tz)
     out = []
     for t, a in cfg.artifacts.items():
+        if not _active(cfg, t, a):
+            continue
         for k in range(0, 3):
             dd = now.date() + timedelta(days=k)
             s = datetime.combine(dd, a.ready_at, tz) - timedelta(minutes=cfg.schedule.lead_minutes)

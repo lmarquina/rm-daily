@@ -19,6 +19,10 @@ layout:
   direction: margin
   orientation: portrait
   color_accent: true
+todo:
+  enabled: true
+  max_today: 14
+  checkin_at: '15:00'
 model:
   backend: claude_cli
   claude_bin: ~/.local/bin/claude
@@ -133,3 +137,7 @@ artifacts:
       carry: true
       sketch: true
       passage: true
+  todo:
+    ready_at: 07:00
+    page_limit: 3
+    sources: []
