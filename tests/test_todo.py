@@ -111,3 +111,23 @@ def test_add_rejects_unknown_section_and_empty_text(path):
     with pytest.raises(ValueError):
         t.add("   ", "work.other", via="test")
 
+
+def test_cli_add_done_move_list(path, tmp_path, cfg, capsys):
+    from rmdaily import cli
+
+    cfg_path = tmp_path / "ws.yaml"
+    import yaml
+
+    data = cfg.model_dump(mode="json")
+    data["project_root"] = str(path.parent.parent)
+    cfg_path.write_text(yaml.safe_dump(data))
+    base = ["--profile", "test", "--config", str(cfg_path), "todo"]
+    cli.main(base + ["add", "Water the plants", "--section", "personal.other", "--day", "2026-11-30"])
+    cli.main(base + ["move", "td-001", "2026-11-30"])
+    cli.main(base + ["done", "td-001"])
+    cli.main(base + ["list", "--today", "--date", "2026-11-30"])
+    out = capsys.readouterr().out
+    assert "td-011" in out and "Water the plants" in out
+    t = todo.load(path)
+    assert t.rev == 4 and t.item("td-001").status == "done"
+    assert [e.via for e in t.item("td-011").history] == ["cli"]

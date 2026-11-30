@@ -54,6 +54,13 @@ class LayoutConfig(BaseModel):
     letterhead: bool = True
 
 
+class TodoConfig(BaseModel):
+    """The to-do list lives at <project_root>/todo/todo.json (see todo.py)."""
+    enabled: bool = False
+    max_today: int = Field(14, ge=1, le=40)
+    checkin_at: time = time(15, 0)
+
+
 class ModelConfig(BaseModel):
     backend: Literal["claude_cli", "none"] = "claude_cli"
     claude_bin: str = "~/.local/bin/claude"
@@ -78,6 +85,7 @@ class WorkspaceConfig(BaseModel):
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     layout: LayoutConfig = Field(default_factory=LayoutConfig)
     model: ModelConfig = Field(default_factory=ModelConfig)
+    todo: TodoConfig = Field(default_factory=TodoConfig)
     sources: list[SourceBinding]
     artifacts: dict[ArtifactType, ArtifactConfig]
 

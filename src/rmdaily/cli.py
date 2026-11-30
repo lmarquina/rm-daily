@@ -25,6 +25,41 @@ def _asof(s, cfg):
     return t if t.tzinfo else t.replace(tzinfo=cfg.tz())
 
 
+def _todo_cmd(a, cfg):
+    from datetime import timedelta
+
+    from . import todo
+
+    path = todo.path_for(cfg.project_root)
+    today = _date(getattr(a, "date", None), cfg)
+
+    def day(s):
+        return {"today": today, "tomorrow": today + timedelta(days=1)}.get(s) or date.fromisoformat(s)
+
+    if not path.exists():
+        sys.exit(f"no to-do file at {path} (create it, or copy tests/fixtures/todo.sample.json to start)")
+    t = todo.load(path)
+    if a.todo_cmd == "list":
+        items = t.today_list(today, cfg.todo.max_today) if a.today else [i for i in t.items if i.status == "open"]
+        labels = {s.id: f"{ar.label} / {s.label}" for ar in t.areas for s in ar.sections}
+        for i in items:
+            extra = [f"due {i.due}" if i.due else "", f"planned {i.planned_for}" if i.planned_for and not a.today else "",
+                     f"carried {i.carried}x" if i.carried else "", "needs review" if i.needs_review else ""]
+            print(f"{i.id}  [{labels.get(i.section, i.section)}]  {i.text}" + "".join(f"  · {x}" for x in extra if x))
+        print(f"-- {len(items)} item(s), rev {t.rev}")
+        return
+    read_rev = t.rev
+    if a.todo_cmd == "add":
+        it = t.add(a.text, a.section, via="cli", origin="chat", planned_for=day(a.day) if a.day else None,
+                   due=date.fromisoformat(a.due) if a.due else None, today=today)
+    elif a.todo_cmd == "move":
+        it = t.move(a.id, day(a.day), via="cli")
+    else:
+        it = getattr(t, a.todo_cmd)(a.id, via="cli", **({"today": today} if a.todo_cmd in ("done", "drop") else {}))
+    todo.save(path, t, read_rev=read_rev)
+    print(f"{it.id} {it.status} planned={it.planned_for} carried={it.carried} (rev {t.rev})")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="rm-daily")
     ap.add_argument("--profile", default="prod", help="prod | test (test isolates DB, files and tablet folder)")
@@ -55,6 +90,22 @@ def main(argv=None):
     s = sp.add_parser("schedule", help="launchd scheduler")
     s.add_argument("action", choices=["install", "uninstall", "status", "pause", "resume"])
 
+    t = sp.add_parser("todo", help="the to-do list (<project_root>/todo/todo.json)")
+    tsp = t.add_subparsers(dest="todo_cmd", required=True)
+    tl = tsp.add_parser("list", help="open items (all, or today's list)")
+    tl.add_argument("--today", action="store_true")
+    tl.add_argument("--date", help="YYYY-MM-DD (default: today)")
+    ta = tsp.add_parser("add", help="add an item")
+    ta.add_argument("text")
+    ta.add_argument("--section", required=True, help="section id, e.g. work.other")
+    ta.add_argument("--day", help="plan for YYYY-MM-DD, or 'today'")
+    ta.add_argument("--due", help="YYYY-MM-DD")
+    for name, hlp in (("done", "mark done"), ("drop", "drop (won't do)"), ("reopen", "reopen")):
+        x = tsp.add_parser(name, help=hlp)
+        x.add_argument("id")
+    tm = tsp.add_parser("move", help="plan an item for a day")
+    tm.add_argument("id")
+    tm.add_argument("day", help="YYYY-MM-DD, 'today' or 'tomorrow'")
     d = sp.add_parser("dashboard", help="local admin dashboard")
     d.add_argument("--port", type=int, default=8765)
 
@@ -118,6 +169,8 @@ def main(argv=None):
         from . import scheduler
 
         print(json.dumps(getattr(scheduler, f"cmd_{a.action}")(cfg, a.profile), indent=1, default=str))
+    elif a.cmd == "todo":
+        _todo_cmd(a, cfg)
     elif a.cmd == "dashboard":
         from .dashboard.app import serve
 
