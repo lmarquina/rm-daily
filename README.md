@@ -21,6 +21,8 @@ uv run rm-daily --profile test dashboard
 `schedule.paused: true`. `config/workspace.test.yaml` is tracked because the tests read it.
 The `rmapi` binary and tablet pairing are covered in `RUNBOOK.md`.
 
+A to-do list lives in `<project_root>/todo/todo.json` (`rm-daily todo --help`); tablet sheets for it are in progress.
+
 Editable sources: `templates/prompts.yaml` (prompt catalog with stable ids), `templates/passages.json`
 (verified public-domain Stoic passages), `src/rmdaily/render/pdf.py` (layouts), `config/*.yaml` (validated by `config.py`).
 Generation prompts: `compose.py` (`plan_briefing`) and `ingest.py` (`_llm_extract`).

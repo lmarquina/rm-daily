@@ -29,6 +29,7 @@ The test suite (`uv run pytest -q`) uses a fake cloud and a fake extractor. It c
 - The claude.ai sign-in used by `claude -p` expires periodically and must be renewed with `/login`. A setup token is not a substitute, because it does not load claude.ai connectors.
 - Cowork reads the exported folder only while Claude Desktop is running.
 
-## Next
+## To-do loop (in progress)
 
-A to-do loop on the tablet: morning to-do sheet, 15:00 check-in and an end-of-day close, driven by one JSON file.
+- Done: the to-do file model (`todo.py`) with rev-checked saves, idempotent operations, carry-over and today's list, plus `rm-daily todo` commands. Not yet printed on the tablet.
+- Next: morning to-do sheet, 15:00 check-in, and a to-do page in the evening workbook.
