@@ -1,0 +1,158 @@
+schema_version: 1
+workspace_id: my-daily
+display_name: Daily
+owner_label: Your Name
+timezone: America/Denver
+follow_host_timezone: true
+project_root: ~/rm-daily/Daily
+state_dir: ~/Library/Application Support/rm-daily/prod
+remarkable_folder: Daily/{yyyy}-{mm}
+interests: []
+priorities: []
+tone: plain, warm, restrained; not preachy; not productivity-obsessed
+schedule:
+  paused: true
+  lead_minutes: 20
+  ingest_poll_minutes: 10
+  stability_window_seconds: 90
+layout:
+  direction: margin
+  orientation: portrait
+  color_accent: true
+  letterhead: true
+model:
+  backend: claude_cli
+  claude_bin: ~/.local/bin/claude
+  compose_model: sonnet
+  extract_model: opus
+  timeout_seconds: 600
+sources:
+- id: gcal
+  provider: google_calendar
+  enabled: false
+  route: claude_connector
+  account_label: claude.ai Google Calendar connector
+  params: {}
+  lookback_hours: 24
+  lookahead_hours: 36
+- id: gmail
+  provider: gmail
+  enabled: true
+  route: claude_connector
+  account_label: claude.ai Gmail connector
+  params:
+    query: in:inbox newer_than:2d -category:promotions -category:social
+    max_threads: 15
+  lookback_hours: 48
+  lookahead_hours: 36
+- id: cc_sessions
+  provider: claude_code_sessions
+  enabled: true
+  route: local_files
+  account_label: Claude Code on this Mac (~/.claude/projects)
+  params:
+    root: ~/.claude/projects
+    exclude_projects: []
+  lookback_hours: 24
+  lookahead_hours: 36
+- id: cowork
+  provider: cowork_sessions
+  enabled: true
+  route: local_files
+  account_label: Claude Cowork local mode on this Mac (experimental)
+  params: {}
+  lookback_hours: 24
+  lookahead_hours: 36
+- id: chatgpt
+  provider: chatgpt_export
+  enabled: true
+  route: file_drop
+  account_label: ChatGPT data export dropped in Daily/inbox/chatgpt
+  params: {}
+  lookback_hours: 24
+  lookahead_hours: 36
+- id: claude_web
+  provider: claude_export
+  enabled: true
+  route: file_drop
+  account_label: claude.ai data export dropped in Daily/inbox/claude
+  params: {}
+  lookback_hours: 24
+  lookahead_hours: 36
+- id: handwriting
+  provider: handwriting
+  enabled: true
+  route: internal
+  account_label: ''
+  params: {}
+  lookback_hours: 72
+  lookahead_hours: 36
+- id: prior
+  provider: prior_artifacts
+  enabled: true
+  route: internal
+  account_label: ''
+  params: {}
+  lookback_hours: 72
+  lookahead_hours: 36
+artifacts:
+  briefing:
+    enabled: true
+    ready_at: 07:00:00
+    page_limit: 3
+    modules:
+      at_a_glance: true
+      meetings: true
+      priorities: true
+      commitments: true
+      updates: true
+      llm_work: true
+      open_decisions: true
+      interests: false
+      capture: true
+    sources:
+    - gcal
+    - gmail
+    - cc_sessions
+    - chatgpt
+    - claude_web
+    - cowork
+    - handwriting
+    - prior
+  morning:
+    enabled: true
+    ready_at: 07:00:00
+    page_limit: 2
+    modules:
+      checkin: true
+      focus: true
+      control: true
+      obstacle: true
+      perspective: true
+      intention: true
+      passage: true
+    sources:
+    - gcal
+    - handwriting
+    - prior
+  evening:
+    enabled: true
+    ready_at: '20:30:00'
+    page_limit: 2
+    modules:
+      review: true
+      intention_review: true
+      difficulty: true
+      learned: true
+      unresolved: true
+      carry: true
+      sketch: true
+      passage: true
+    sources:
+    - gcal
+    - cc_sessions
+    - chatgpt
+    - claude_web
+    - cowork
+    - handwriting
+    - prior

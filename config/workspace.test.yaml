@@ -1,0 +1,135 @@
+schema_version: 1
+workspace_id: luis-daily-test
+display_name: Daily
+owner_label: Luis
+timezone: America/Denver
+follow_host_timezone: true
+project_root: ~/rm-daily/Daily-Test
+state_dir: ~/Library/Application Support/rm-daily/test
+remarkable_folder: Daily-Test/{yyyy}-{mm}
+interests: []
+priorities: []
+tone: plain, warm, restrained; not preachy; not productivity-obsessed
+schedule:
+  paused: true
+  lead_minutes: 20
+  ingest_poll_minutes: 10
+  stability_window_seconds: 90
+layout:
+  direction: margin
+  orientation: portrait
+  color_accent: true
+model:
+  backend: claude_cli
+  claude_bin: ~/.local/bin/claude
+  compose_model: sonnet
+  extract_model: opus
+  timeout_seconds: 600
+sources:
+- id: gcal
+  provider: google_calendar
+  enabled: false  # Luis: not wanted (2026-11-29)
+  route: claude_connector
+  account_label: claude.ai Google Calendar connector
+  lookback_hours: 24
+  lookahead_hours: 36
+- id: gmail
+  provider: gmail
+  route: claude_connector
+  account_label: claude.ai Gmail connector
+  params:
+    query: in:inbox newer_than:2d -category:promotions -category:social
+    max_threads: 15
+  lookback_hours: 48
+- id: cc_sessions
+  provider: claude_code_sessions
+  route: local_files
+  account_label: Claude Code on this Mac (~/.claude/projects)
+  params:
+    root: ~/.claude/projects
+    exclude_projects: []
+  lookback_hours: 24
+- id: cowork
+  provider: cowork_sessions
+  route: local_files
+  account_label: Claude Cowork local mode on this Mac (experimental)
+  params: {}
+  lookback_hours: 24
+- id: chatgpt
+  provider: chatgpt_export
+  route: file_drop
+  account_label: ChatGPT data export dropped in Daily/inbox/chatgpt
+  params: {}
+  lookback_hours: 24
+- id: claude_web
+  provider: claude_export
+  route: file_drop
+  account_label: claude.ai data export dropped in Daily/inbox/claude
+  params: {}
+  lookback_hours: 24
+- id: handwriting
+  provider: handwriting
+  route: internal
+  lookback_hours: 72
+- id: prior
+  provider: prior_artifacts
+  route: internal
+  lookback_hours: 72
+artifacts:
+  briefing:
+    ready_at: 07:00
+    page_limit: 3
+    sources:
+    - gcal
+    - gmail
+    - cc_sessions
+    - chatgpt
+    - claude_web
+    - cowork
+    - handwriting
+    - prior
+    modules:
+      at_a_glance: true
+      meetings: true
+      priorities: true
+      commitments: true
+      updates: true
+      llm_work: true
+      open_decisions: true
+      interests: false
+      capture: true
+  morning:
+    ready_at: 07:00
+    page_limit: 2
+    sources:
+    - gcal
+    - handwriting
+    - prior
+    modules:
+      checkin: true
+      focus: true
+      control: true
+      obstacle: true
+      perspective: true
+      intention: true
+      passage: true
+  evening:
+    ready_at: '20:30'
+    page_limit: 2
+    sources:
+    - gcal
+    - cc_sessions
+    - chatgpt
+    - claude_web
+    - cowork
+    - handwriting
+    - prior
+    modules:
+      review: true
+      intention_review: true
+      difficulty: true
+      learned: true
+      unresolved: true
+      carry: true
+      sketch: true
+      passage: true
