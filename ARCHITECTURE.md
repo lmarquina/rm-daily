@@ -20,6 +20,27 @@
 - **Memory item** with a semantic key (`date:prompt[:line]`) and `origin` user_stated | model_interpretation; superseded or `removed` when ink changes.
 - **Context interface**: composers read external sources and handwriting memory through the same store functions.
 
+- **To-do file** (`<project_root>/todo/todo.json`, `todo.py`): the one place to-do items live. It is a file rather than a table so Claude sessions can edit it too; writers check `rev` before saving, and operations carry a `ref` so replaying a tablet page is a no-op.
+
+## Runtimes
+| Runtime | Where it runs | Role |
+|---|---|---|
+| reMarkable Paper Pro + reMarkable cloud | tablet, vendor cloud | displays PDFs, captures ink; reached only through `rmapi` |
+| rm-daily Python app | this Mac, launchd `tick` every 10 min | decides when to run, owns all state (SQLite + exported files) |
+| Claude via CLI | `claude -p` subprocesses started by the app | reasoning steps below; claude.ai connectors (Gmail) load here |
+| Claude cloud surfaces | Cowork / Claude Code sessions | read the exported folder; may edit `todo/todo.json` |
+
+## Reasoning steps
+Each is a function the app calls through `llm.run_claude` with a JSON schema; nothing is stored until the output validates.
+
+| Step | Code | Input | Output |
+|---|---|---|---|
+| Gmail fetch | `sources/adapters.py` | inbox query via the claude.ai Gmail connector (read-only tools) | actionable threads with ids |
+| Briefing text | `compose.plan_briefing` | cited evidence pool (sources, carried handwriting) | at-a-glance, priorities, AI work, open decisions, each with evidence ids and origin |
+| Page extraction | `ingest._llm_extract` | annotated + pristine page images, field manifest, prior answers | field states/values, drawings, interpretation |
+| `todo_propose` (planned, M2) | — | transcribed write-in lines + section list | `[{text, section_id}]` |
+| `day_summary` (planned, M5) | — | effective observations + to-do events for a date | `{summary, carried, wins}` |
+
 ## How the daily pilot uses it
 Three artifact types share one pipeline. The daily specifics are the prompt catalog (`templates/prompts.yaml`), the planners in `compose.py`, and the memory mapping in `ingest.derive_memory`.
 

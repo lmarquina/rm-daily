@@ -37,6 +37,11 @@ mkdir -p bin && cd bin && curl -fsSLO https://github.com/ddvk/rmapi/releases/dow
 | Dashboard | `uv run rm-daily dashboard` → http://127.0.0.1:8765 |
 | Export memory files | `uv run rm-daily export` |
 | Simulated next day (test only) | `uv run rm-daily --profile test generate morning briefing --date 2026-11-30 --as-of 2026-11-30T06:40` |
+| To-do: list (all / today) | `uv run rm-daily todo list` · `… todo list --today` |
+| To-do: add | `uv run rm-daily todo add "text" --section work.other [--day today|tomorrow|YYYY-MM-DD] [--due YYYY-MM-DD]` |
+| To-do: done / drop / reopen / move | `… todo done td-012` · `… todo drop td-012` · `… todo reopen td-012` · `… todo move td-012 tomorrow` |
+
+The to-do list is `<project_root>/todo/todo.json`. The app and Claude sessions can both edit it; a save fails if the file changed since it was read (re-run the command). Test profile: seed `Daily-Test/todo/todo.json` from `tests/fixtures/todo.sample.json` (invented items).
 
 ## Scheduler (launchd)
 - Install: `uv run rm-daily schedule install` → `~/Library/LaunchAgents/local.rm-daily.prod.plist`, runs `tick` every 10 min and on load/wake.
