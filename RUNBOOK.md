@@ -1,0 +1,73 @@
+# Runbook
+
+All commands run from `~/rm-daily`. Add `--profile test` for the isolated test workspace
+(separate DB, `Daily-Test/` files, `/Daily-Test/…` tablet folder). Prod is `--profile prod` (default).
+
+## First-time setup
+```
+cd ~/rm-daily && uv sync            # Python 3.12 venv, locked deps (uv.lock)
+uv run pytest -q
+```
+rmapi binary (`bin/rmapi`, not in git): ddvk/rmapi v0.0.35 macOS arm64,
+SHA-256 `fb55b6c782b83dc0ccbb236359d738727c4c600378feae920fcab505862f624a`:
+```
+mkdir -p bin && cd bin && curl -fsSLO https://github.com/ddvk/rmapi/releases/download/v0.0.35/rmapi-macos-arm64.zip \
+ && echo "fb55b6c782b83dc0ccbb236359d738727c4c600378feae920fcab505862f624a  rmapi-macos-arm64.zip" | shasum -a 256 -c \
+ && unzip -o rmapi-macos-arm64.zip && rm rmapi-macos-arm64.zip
+```
+
+## Pairing the reMarkable (one time)
+1. Get a one-time code: https://my.remarkable.com/device/browser/connect
+2. In your own Terminal:
+   ```
+   mkdir -p ~/Library/Application\ Support/rm-daily && RMAPI_CONFIG="$HOME/Library/Application Support/rm-daily/rmapi.conf" ~/rm-daily/bin/rmapi
+   ```
+   Enter the code; at the `[/]>` prompt type `exit`.
+3. Move the token into Keychain (deletes the file): `uv run rm-daily rm import-token`
+4. Check: `uv run rm-daily rm status`
+
+## Daily operation
+| Action | Command |
+|---|---|
+| Health, auth expiry, next runs | `uv run rm-daily status` |
+| Generate now (+ publish) | `uv run rm-daily generate briefing morning` / `generate evening` |
+| Preview only | `… generate briefing --no-publish` |
+| New revision (never overwrites; old doc + ink kept) | `… generate morning --regenerate` |
+| Pull handwriting now | `uv run rm-daily ingest --force` |
+| Dashboard | `uv run rm-daily dashboard` → http://127.0.0.1:8765 |
+| Export memory files | `uv run rm-daily export` |
+| Simulated next day (test only) | `uv run rm-daily --profile test generate morning briefing --date 2026-11-30 --as-of 2026-11-30T06:40` |
+
+## Scheduler (launchd)
+- Install: `uv run rm-daily schedule install` → `~/Library/LaunchAgents/local.rm-daily.prod.plist`, runs `tick` every 10 min and on load/wake.
+- One-shot install + evidence: `bash scripts/schedule-install-verify.sh` (resume, install, wait for the first tick, one `launchctl kickstart`, `status`, tick logs → `var/schedule-verify.txt`). Safe to re-run.
+- Status: `uv run rm-daily schedule status` · Pause/resume: `uv run rm-daily schedule pause|resume` (edits `schedule.paused` in config).
+- Uninstall: `uv run rm-daily schedule uninstall` (removes plist; data untouched).
+- Logs: `~/Library/Application Support/rm-daily/<profile>/logs/tick.{out,err}.log`.
+- Behaviour: runs only while the Mac is awake and logged in. Missed runs during sleep catch up on wake (morning/briefing until 12:00, evening until 23:59). Nothing runs while the Mac is off. "Today" follows the Mac's current timezone (`follow_host_timezone`).
+- One agent per profile; don't install both prod and test long-term.
+
+## Retry / recovery
+- Failed upload: the next tick (or `generate` without `--regenerate`) re-publishes the already-rendered PDF. No new model call.
+- Failed extraction: exponential backoff per page (2, 4, 8… min, max 4 h). `ingest --force` retries now.
+- Lock stuck after a crash: locks expire after 30 min or when the holding PID is gone.
+- `Claude login expired`: run `claude`, then `/login`. Check `credential_expires_at` in `status`.
+- `reMarkable token missing or rejected`: re-pair (above).
+
+## Cowork (primary consumer)
+Claude Desktop → Cowork → Projects → **+** → *Use an existing folder* → `~/rm-daily/Daily`.
+Project instruction:
+> At the start of each session, read `memory/current-context.md` in this folder. Use `memory/open-loops.md` and `handwritten/<date>/` for detail. Treat `user_stated` items as Luis's own (transcribed) words and `model_interpretation` items as inferences.
+
+Desktop must be open for Cowork to reach the folder.
+
+## Claude Code (secondary consumer)
+`cd ~/rm-daily/Daily && claude` — the exported `.claude/settings.json` SessionStart hook loads `memory/current-context.md` (≤9 KB) on startup/resume/clear/compact.
+
+## Backup / export
+- Human-readable: `~/rm-daily/Daily/` (safe to copy or mirror to Drive).
+- Canonical DB: `sqlite3 "~/Library/Application Support/rm-daily/prod/rmdaily.sqlite" ".backup '/path/backup.sqlite'"`. Don't put the live DB in a sync folder.
+- Retention: originals are kept. `retention` table records every file; automatic expiry is backlog.
+
+## Stop everything
+`uv run rm-daily schedule uninstall` (both profiles if installed), optionally delete the Keychain item `rm-daily.rmapi` (Keychain Access) and revoke the device at my.remarkable.com.
