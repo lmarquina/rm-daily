@@ -63,6 +63,47 @@ def due(cfg: WorkspaceConfig, con, now: datetime) -> list[str]:
     return out
 
 
+def requests_dir(cfg: WorkspaceConfig) -> Path:
+    """Drop a file here (e.g. from a Claude skill) to get a fresh to-do sheet now. launchd starts `tick` as soon as the
+    folder is non-empty (QueueDirectories), so this must end empty: handled requests move to requests-done/."""
+    return cfg.project_root / "todo" / "requests"
+
+
+def process_requests(cfg: WorkspaceConfig, profile: str, now: datetime, rep: dict) -> None:
+    from . import db
+    from .ingest import ingest
+    from .pipeline import generate
+
+    qdir = requests_dir(cfg)
+    reqs = sorted(p for p in qdir.glob("*") if p.is_file() and not p.name.startswith(".")) if qdir.exists() else []
+    if not reqs:
+        return
+    done_dir = qdir.parent / "requests-done"
+    done_dir.mkdir(parents=True, exist_ok=True)
+    result: dict = {"requests": [p.name for p in reqs], "at": now.isoformat(timespec="seconds")}
+    if cfg.schedule.paused or not cfg.todo.enabled:
+        result["status"] = "ignored: pilot paused" if cfg.schedule.paused else "ignored: to-do sheet disabled"
+    else:
+        try:
+            try:
+                ingest(cfg, profile)  # pick up ticks already synced, so the new sheet reflects them
+            except db.LockBusy:
+                pass
+            r = generate(cfg, profile, ["todo"], now.date(), now, regenerate=True, trigger="request")
+            a = r["artifacts"][0]
+            result.update({"status": a.get("state"), "revision": a.get("revision"), "rm_path": a.get("rm_path"), "run_id": r["run_id"]})
+        except db.LockBusy as e:
+            rep["requests"] = {"status": f"waiting: {e}"}  # leave the files; launchd re-runs shortly
+            return
+        except Exception as e:  # noqa: BLE001  never loop forever on a bad request
+            result["status"] = f"failed: {type(e).__name__}: {e}"[:300]
+    stamp = now.strftime("%Y%m%dT%H%M%S")
+    for p in reqs:
+        p.replace(done_dir / f"{stamp}-{p.name}")
+    (done_dir / f"{stamp}-result.json").write_text(json.dumps(result, indent=1, default=str) + "\n")
+    rep["requests"] = result
+
+
 def tick(cfg: WorkspaceConfig, profile: str, now: datetime | None = None) -> dict:
     from .ingest import ingest
     from .pipeline import generate, open_db
@@ -71,6 +112,7 @@ def tick(cfg: WorkspaceConfig, profile: str, now: datetime | None = None) -> dic
     now = now or datetime.now(tz)
     con = open_db(cfg)
     rep = {"at": now.isoformat(timespec="seconds"), "tz": str(tz), "profile": profile, "paused": cfg.schedule.paused}
+    process_requests(cfg, profile, now, rep)  # on-demand to-do reprint (empties the watched folder even when paused)
     if cfg.schedule.paused:
         rep["action"] = "paused"
         return rep
@@ -151,10 +193,14 @@ def _plist(cfg: WorkspaceConfig, profile: str) -> dict:
             "StartInterval": max(120, cfg.schedule.ingest_poll_minutes * 60), "RunAtLoad": True, "ProcessType": "Background",
             "LowPriorityIO": True, "WorkingDirectory": str(REPO_ROOT),
             "EnvironmentVariables": {"PATH": f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", "HOME": str(Path.home())},
-            "StandardOutPath": str(logs / "tick.out.log"), "StandardErrorPath": str(logs / "tick.err.log")}
+            "StandardOutPath": str(logs / "tick.out.log"), "StandardErrorPath": str(logs / "tick.err.log"),
+            # run immediately when a reprint request lands (the job empties this folder each time)
+            **({"QueueDirectories": [str(requests_dir(cfg))]} if cfg.todo.enabled else {})}
 
 
 def cmd_install(cfg, profile):
+    if cfg.todo.enabled:
+        requests_dir(cfg).mkdir(parents=True, exist_ok=True)  # launchd needs the watched folder to exist
     others = [p.name for p in plist_path(profile).parent.glob("local.rm-daily.*.plist") if p != plist_path(profile)]
     p = plist_path(profile)
     uid = os.getuid()

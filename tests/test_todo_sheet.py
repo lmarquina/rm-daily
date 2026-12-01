@@ -349,3 +349,40 @@ def test_priority_items_lead_page_one(tcfg, cloud):
     assert first == "todo.td-010.done"
     spec = json.loads(open_db(tcfg).execute("SELECT content_json FROM artifact WHERE id=?", (a["artifact_id"],)).fetchone()[0])
     assert next(b["title"] for b in spec["blocks"] if b["kind"] == "todo").startswith("Priority · Personal · Other")
+
+
+def test_reprint_request_prints_now_and_empties_the_folder(tcfg, cloud, extractor):
+    from rmdaily.scheduler import requests_dir, tick
+
+    tcfg.schedule.paused = False
+    q = requests_dir(tcfg)
+    q.mkdir(parents=True, exist_ok=True)
+    (q / "reprint-1.request").write_text('{"via": "cowork"}')
+    rep = tick(tcfg, "test", at(D, 14, 5))  # mid-afternoon: nothing scheduled, the request alone triggers it
+    assert rep["requests"]["status"] == "published" and rep["requests"]["revision"] == 1
+    assert list(q.iterdir()) == []  # launchd QueueDirectories needs it empty again
+    done = sorted(p.name for p in (q.parent / "requests-done").iterdir())
+    assert any(n.endswith("reprint-1.request") for n in done) and any(n.endswith("result.json") for n in done)
+    (q / "reprint-2.request").write_text("")
+    rep = tick(tcfg, "test", at(D, 14, 20))
+    assert rep["requests"]["revision"] == 2  # a new revision; the earlier sheet and its ink stay on the tablet
+    assert len([d for d in cloud.docs.values() if "To-do" in d["name"]]) == 2
+
+
+def test_reprint_request_while_paused_is_cleared_not_looped(tcfg, cloud):
+    from rmdaily.scheduler import requests_dir, tick
+
+    tcfg.schedule.paused = True
+    q = requests_dir(tcfg)
+    q.mkdir(parents=True, exist_ok=True)
+    (q / "r.request").write_text("")
+    rep = tick(tcfg, "test", at(D, 14, 5))
+    assert rep["requests"]["status"].startswith("ignored") and list(q.iterdir()) == [] and not cloud.docs
+
+
+def test_launchd_job_watches_the_request_folder(tcfg):
+    from rmdaily.scheduler import _plist, requests_dir
+
+    assert _plist(tcfg, "test")["QueueDirectories"] == [str(requests_dir(tcfg))]
+    tcfg.todo.enabled = False
+    assert "QueueDirectories" not in _plist(tcfg, "test")
