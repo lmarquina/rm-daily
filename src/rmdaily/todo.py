@@ -4,39 +4,68 @@ The file is canonical. Writers use optimistic concurrency: `save` refuses to wri
 the one that was read, and otherwise writes `rev + 1`. Every operation appends a history event; an operation
 carrying a `ref` that was already applied to that item is a no-op, so replaying the same tablet page revision
 changes nothing.
+
+Schema v2: items sit in area -> category -> who (e.g. Work · Client · Acme, Personal · Family · Sam). A category
+says whether "who" is required (client), optional (pipeline, family…) or not used (admin, health…). Priority is two
+separate values: `priority` is Luis's own flag (sticky until done or cleared) and `inferred` is the app's daily
+estimate with a reason; the app never writes `priority` on its own. Version-1 files are upgraded on load.
 """
 from __future__ import annotations
 
 import json
 import os
 import tempfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 Status = Literal["open", "done", "dropped"]
 Origin = Literal["seed", "tablet", "chat"]
+Who = Literal["required", "optional", "none"]
+Level = Literal["must", "should", "could"]
+
+# The default taxonomy. Categories are editable in the file; these are the starting set.
+DEFAULT_AREAS = [
+    {"id": "work", "label": "Work", "categories": [
+        {"id": "work.client", "label": "Client", "kind": "client", "who": "required"},
+        {"id": "work.pipeline", "label": "Pipeline", "kind": "pipeline", "who": "optional"},
+        {"id": "work.internal", "label": "Internal", "kind": "internal", "who": "optional"},
+        {"id": "work.admin", "label": "Admin", "kind": "admin", "who": "none"},
+        {"id": "work.other", "label": "Other", "kind": "other", "who": "optional"}]},
+    {"id": "personal", "label": "Personal", "categories": [
+        {"id": "personal.development", "label": "Development", "kind": "development", "who": "optional"},
+        {"id": "personal.relationships", "label": "Relationships", "kind": "relationships", "who": "optional"},
+        {"id": "personal.family", "label": "Family", "kind": "family", "who": "optional"},
+        {"id": "personal.health", "label": "Health", "kind": "health", "who": "none"},
+        {"id": "personal.home", "label": "Home & errands", "kind": "home", "who": "none"},
+        {"id": "personal.other", "label": "Other", "kind": "other", "who": "optional"}]},
+]
+# v1 section id -> v2 category id (v1 client sections become work.client + who = the old label)
+V1_SECTION_MAP = {"work.other": "work.other", "work.admin": "work.admin", "personal.development": "personal.development",
+                  "personal.relationships": "personal.relationships", "personal.family": "personal.family",
+                  "personal.gym": "personal.health", "personal.other": "personal.other"}
 
 
 class RevConflict(RuntimeError):
     """The file changed on disk since it was read; re-read and re-apply."""
 
 
-class Section(BaseModel):
+class Category(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: str
     label: str
-    kind: str = "section"
+    kind: str = "other"
+    who: Who = "optional"
 
 
 class Area(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: str
     label: str
-    sections: list[Section] = Field(default_factory=list)
+    categories: list[Category] = Field(default_factory=list)
 
 
 class Event(BaseModel):
@@ -48,14 +77,33 @@ class Event(BaseModel):
     detail: str | None = None
 
 
+class Priority(BaseModel):
+    """Luis's own priority flag: sticky until the item is done or he clears it."""
+    model_config = ConfigDict(extra="allow")
+    user: bool = True
+    set_at: str | None = None
+    via: str = ""
+
+
+class Inferred(BaseModel):
+    """The app's daily estimate. Derived and regenerated each morning; never treated as Luis's decision."""
+    model_config = ConfigDict(extra="allow")
+    level: Level
+    reason: str = ""
+    as_of: date
+
+
 class Item(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: str
     text: str
-    section: str
+    category: str
+    who: str | None = None
     status: Status = "open"
     due: date | None = None
     planned_for: date | None = None
+    priority: Priority | None = None
+    inferred: Inferred | None = None
     created: date
     closed: date | None = None
     carried: int = Field(0, ge=0)
@@ -63,16 +111,28 @@ class Item(BaseModel):
     needs_review: bool = False
     history: list[Event] = Field(default_factory=list)
 
+    @property
+    def area(self) -> str:
+        return self.category.split(".", 1)[0]
+
+    @property
+    def starred(self) -> bool:
+        return bool(self.priority and self.priority.user)
+
     def applied(self, event: str, ref: str | None) -> bool:
         return ref is not None and any(e.ref == ref and e.event == event for e in self.history)
 
     def latest_note(self) -> str:
         return next((e.detail or "" for e in reversed(self.history) if e.event == "noted"), "")
 
+    def touched_by_user(self) -> bool:
+        """Changed after creation by Luis or an assistant (not by tablet reading)? Then automated refinements leave it alone."""
+        return any(e.event in ("edited", "added") and e.via not in ("tablet", "app", "") for e in self.history[1:])
+
 
 class TodoFile(BaseModel):
     model_config = ConfigDict(extra="allow")
-    schema_version: Literal[1] = SCHEMA_VERSION
+    schema_version: Literal[2] = SCHEMA_VERSION
     rev: int = Field(0, ge=0)
     updated_at: str = ""
     areas: list[Area] = Field(default_factory=list)
@@ -87,29 +147,50 @@ class TodoFile(BaseModel):
                 return it
         raise KeyError(f"no to-do item {item_id}")
 
-    def section_order(self) -> dict[str, int]:
-        return {s.id: k for k, s in enumerate(s for a in self.areas for s in a.sections)}
+    def categories(self) -> dict[str, Category]:
+        return {c.id: c for a in self.areas for c in a.categories}
 
-    def section_ids(self) -> set[str]:
-        return set(self.section_order())
+    def category_order(self) -> dict[str, int]:
+        return {c.id: k for k, c in enumerate(c for a in self.areas for c in a.categories)}
+
+    def other_category(self, area: str) -> str:
+        a = next((x for x in self.areas if x.id == area), None)
+        if a is None or not a.categories:
+            raise ValueError(f"unknown area {area!r}")
+        return next((c.id for c in a.categories if c.kind == "other"), a.categories[-1].id)
+
+    def label(self, it: Item) -> str:
+        """'Work · Client · Acme' style heading for an item's place in the hierarchy."""
+        c = self.categories().get(it.category)
+        area = next((a.label for a in self.areas if a.id == it.area), it.area)
+        return " · ".join(x for x in (area, c.label if c else it.category, it.who) if x)
+
+    def _check_place(self, category: str, who: str | None) -> str | None:
+        c = self.categories().get(category)
+        if c is None:
+            raise ValueError(f"unknown category {category!r}")
+        who = (who or "").strip() or None
+        if c.who == "required" and not who:
+            raise ValueError(f"{category} needs a 'who' (e.g. the client's name)")
+        return None if c.who == "none" else who
 
     # ---------- operations ----------
 
     def _event(self, it: Item, event: str, via: str, ref: str | None, at: datetime | None, detail: str | None = None) -> None:
         it.history.append(Event(at=(at or datetime.now().astimezone()).isoformat(timespec="seconds"), event=event, via=via, ref=ref, detail=detail))
 
-    def add(self, text: str, section: str, *, via: str, origin: Origin = "chat", ref: str | None = None, planned_for: date | None = None,
-            due: date | None = None, needs_review: bool = False, today: date | None = None, at: datetime | None = None) -> Item:
+    def add(self, text: str, category: str, *, via: str, who: str | None = None, origin: Origin = "chat", ref: str | None = None,
+            planned_for: date | None = None, due: date | None = None, needs_review: bool = False, today: date | None = None,
+            at: datetime | None = None) -> Item:
         if ref is not None:
             for it in self.items:
                 if it.applied("added", ref):
                     return it
-        if section not in self.section_ids():
-            raise ValueError(f"unknown section {section!r}")
+        who = self._check_place(category, who)
         text = text.strip()
         if not text:
             raise ValueError("empty to-do text")
-        it = Item(id=f"td-{self.next_id:03d}", text=text, section=section, due=due, planned_for=planned_for,
+        it = Item(id=f"td-{self.next_id:03d}", text=text, category=category, who=who, due=due, planned_for=planned_for,
                   created=today or date.today(), origin=origin, needs_review=needs_review)
         self.next_id += 1
         self._event(it, "added", via, ref, at)
@@ -132,6 +213,17 @@ class TodoFile(BaseModel):
         self._event(it, "reopened", via, ref, at)
         return it
 
+    def set_priority(self, item_id: str, on: bool, *, via: str, ref: str | None = None, at: datetime | None = None) -> Item:
+        """Luis's own priority flag (the ★ box). Sticky across days until done or cleared."""
+        it = self.item(item_id)
+        event = "prioritized" if on else "unprioritized"
+        if it.applied(event, ref) or it.starred == on:
+            return it
+        stamp = (at or datetime.now().astimezone()).isoformat(timespec="seconds")
+        it.priority = Priority(user=True, set_at=stamp, via=via) if on else None
+        self._event(it, event, via, ref, at)
+        return it
+
     def move(self, item_id: str, day: date, *, via: str, ref: str | None = None, at: datetime | None = None) -> Item:
         """Plan an item for a day. Moving to a later day than it was planned for counts as carrying it."""
         it = self.item(item_id)
@@ -152,25 +244,33 @@ class TodoFile(BaseModel):
         self._event(it, "dropped", via, ref, at)
         return it
 
-    def edit(self, item_id: str, *, via: str, ref: str | None = None, text: str | None = None, section: str | None = None,
-             due: date | None = None, clear_due: bool = False, at: datetime | None = None) -> Item:
+    def edit(self, item_id: str, *, via: str, ref: str | None = None, text: str | None = None, category: str | None = None,
+             who: str | None = None, clear_who: bool = False, due: date | None = None, clear_due: bool = False,
+             at: datetime | None = None) -> Item:
+        """Change text, place (category/who) or due date. The history records each change as 'field: old → new'."""
         it = self.item(item_id)
         if it.applied("edited", ref):
             return it
         changes = []
         if text is not None and text.strip() and text.strip() != it.text:
+            changes.append(f"text: {it.text!r} → {text.strip()!r}")
             it.text = text.strip()
-            changes.append("text")
-        if section is not None and section != it.section:
-            if section not in self.section_ids():
-                raise ValueError(f"unknown section {section!r}")
-            it.section = section
-            changes.append("section")
+        new_cat = category if category is not None else it.category
+        new_who = None if clear_who else (who if who is not None else it.who)
+        if (new_cat, new_who) != (it.category, it.who):
+            new_who = self._check_place(new_cat, new_who)
+            if new_cat != it.category:
+                changes.append(f"category: {it.category} → {new_cat}")
+            if new_who != it.who:
+                changes.append(f"who: {it.who or 'none'} → {new_who or 'none'}")
+            it.category, it.who = new_cat, new_who
         if clear_due or (due is not None and due != it.due):
-            it.due = None if clear_due else due
-            changes.append("due")
+            new_due = None if clear_due else due
+            if new_due != it.due:
+                changes.append(f"due: {it.due or 'none'} → {new_due or 'none'}")
+                it.due = new_due
         if changes:
-            self._event(it, "edited", via, ref, at, ",".join(changes))
+            self._event(it, "edited", via, ref, at, "; ".join(changes))
         return it
 
     def note(self, item_id: str, text: str, *, via: str, ref: str | None = None, at: datetime | None = None) -> Item:
@@ -195,12 +295,44 @@ class TodoFile(BaseModel):
                 moved.append(it)
         return moved
 
+    def infer(self, today: date) -> None:
+        """Recompute every open item's inferred priority (must / should / could, with a reason). Rules, no model."""
+        for it in self.items:
+            if it.status != "open":
+                it.inferred = None
+                continue
+            if it.due is not None and it.due < today:
+                lvl, why = "must", f"overdue {it.due:%b %-d}"
+            elif it.due == today:
+                lvl, why = "must", "due today"
+            elif it.due is not None and it.due <= today + timedelta(days=3):
+                lvl, why = "should", f"due {it.due:%a %-d}"
+            elif it.carried >= 2:
+                lvl, why = "should", f"carried {it.carried}×"
+            else:
+                lvl, why = "could", ""
+            it.inferred = Inferred(level=lvl, reason=why, as_of=today)
+
     def today_list(self, today: date, max_today: int = 14) -> list[Item]:
-        """Open items planned for today or due today/earlier: by due date, then most carried, then section order."""
-        order = self.section_order()
-        pick = [it for it in self.items if it.status == "open" and (it.planned_for == today or (it.due is not None and it.due <= today))]
-        pick.sort(key=lambda it: (it.due or date.max, -it.carried, order.get(it.section, len(order)), it.id))
-        return pick[:max_today]
+        """Page 1: ★ (Luis's priority) first, then must, then planned for today, then should; capped at max_today."""
+        self.infer(today)
+        order = self.category_order()
+
+        def rank(it: Item) -> int | None:
+            if it.starred:
+                return 0
+            lvl = it.inferred.level if it.inferred else "could"
+            if lvl == "must":
+                return 1
+            if it.planned_for == today:
+                return 2
+            if lvl == "should":
+                return 3
+            return None
+
+        pick = [(r, it) for it in self.items if it.status == "open" and (r := rank(it)) is not None]
+        pick.sort(key=lambda x: (x[0], x[1].due or date.max, -x[1].carried, order.get(x[1].category, len(order)), x[1].who or "", x[1].id))
+        return [it for _, it in pick][:max_today]
 
 
 # ---------- file I/O ----------
@@ -209,8 +341,32 @@ def path_for(project_root: Path) -> Path:
     return Path(project_root) / "todo" / "todo.json"
 
 
+def upgrade(data: dict) -> dict:
+    """v1 (area -> sections, one section per client) to v2 (area -> category -> who). Pure; history is kept."""
+    if data.get("schema_version", 1) >= 2:
+        return data
+    labels = {s["id"]: s for a in data.get("areas", []) for s in a.get("sections", [])}
+    out = {k: v for k, v in data.items() if k not in ("areas", "items", "schema_version")}
+    out["schema_version"] = 2
+    out["areas"] = json.loads(json.dumps(DEFAULT_AREAS))
+    items = []
+    for it in data.get("items", []):
+        it = dict(it)
+        sec = it.pop("section")
+        s = labels.get(sec, {})
+        if s.get("kind") == "client" or sec.startswith("work.client."):
+            it["category"], it["who"] = "work.client", s.get("label") or sec.rsplit(".", 1)[-1]
+        else:
+            it["category"], it["who"] = V1_SECTION_MAP.get(sec, "personal.other" if sec.startswith("personal") else "work.other"), None
+        it.setdefault("priority", None)
+        it.setdefault("inferred", None)
+        items.append(it)
+    out["items"] = items
+    return out
+
+
 def load(path: Path) -> TodoFile:
-    return TodoFile.model_validate(json.loads(Path(path).read_text()))
+    return TodoFile.model_validate(upgrade(json.loads(Path(path).read_text())))
 
 
 def save(path: Path, todo: TodoFile, *, read_rev: int | None = None) -> TodoFile:

@@ -135,12 +135,14 @@ def _carry_todo(cfg: WorkspaceConfig, local_date: date, log: list) -> None:
         return
     for _ in range(3):  # a Claude session may be editing the file at the same moment
         t = todo.load(path)
+        before = t.model_dump(mode="json")
         moved = t.carry_over(local_date, via="app")
-        if not moved:
+        t.infer(local_date)  # store today's inferred priority (level + reason) so Claude sessions see it too
+        if t.model_dump(mode="json") == before:
             return
         try:
             todo.save(path, t)
-            log.append(f"todo: carried {len(moved)} open item(s) to {local_date}")
+            log.append(f"todo: carried {len(moved)} open item(s) to {local_date}; inferred priorities refreshed")
             return
         except todo.RevConflict:
             continue

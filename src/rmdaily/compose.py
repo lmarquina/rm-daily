@@ -443,52 +443,76 @@ TODO_PAGE_LIMIT = 3
 
 
 def _todo_note(it, today: date) -> str:
+    """Why an item is where it is: ★ for Luis's own priority, else the inferred reason (overdue, due Fri, carried 3×)."""
+    if it.starred:
+        return "priority"
+    if it.inferred and it.inferred.reason:
+        return it.inferred.reason
     if it.due is not None:
-        if it.due < today:
-            return f"overdue {it.due:%b %-d}"
-        return "due today" if it.due == today else f"due {it.due:%a %-d}"
+        return f"due {it.due:%a %-d}"
     return f"carried {it.carried}×" if it.carried else ""
 
 
+def _shown_note(t, it) -> str:
+    """The latest note as printed: arrows normalised, and 'follow-up of td-012' shown with the parent's words."""
+    n = it.latest_note()
+    m = re.fullmatch(r"follow-up of (td-\d+)", n)
+    if m:
+        try:
+            parent = t.item(m.group(1)).text
+            return f"follow-up of: {parent[:48]}{'…' if len(parent) > 48 else ''}"
+        except KeyError:
+            return n
+    return re.sub(r"^\s*-+>\s*", "→ ", n)
+
+
 def plan_todo(ctx: Context) -> tuple[list[Block], dict]:
-    """Page 1: today's list by area and section. Page 2: everything else (pull into today / done), then write-in lines.
+    """Page 1: today's list grouped by area · category · who. Page 2: everything else, each with a ★ priority box and a
+    done box, then write-in lines.
 
     Deterministic: no model call. Reads the to-do file only; carry-over has already been applied by the pipeline."""
     from . import todo as todo_mod
 
     today = ctx.local_date
     t = todo_mod.load(todo_mod.path_for(ctx.cfg.project_root))
-    today_items = t.today_list(today, ctx.cfg.todo.max_today)
+    today_items = t.today_list(today, ctx.cfg.todo.max_today)  # also refreshes each item's inferred priority
     today_ids = {i.id for i in today_items}
-    order = t.section_order()
+    order = t.category_order()
+    lvl = {"must": 0, "should": 1, "could": 2}
+
+    def place(i):
+        return (order.get(i.category, len(order)), (i.who or "").lower())
+
     rest = [i for i in t.items if i.status == "open" and i.id not in today_ids]
-    rest.sort(key=lambda i: (i.due or date.max, -i.carried, order.get(i.section, len(order)), i.id))
+    rest.sort(key=lambda i: (lvl.get(i.inferred.level if i.inferred else "could", 2), i.due or date.max, -i.carried, place(i), i.id))
     notes = {"todo_rev": t.rev, "today_ids": sorted(today_ids), "backlog_ids": [i.id for i in rest]}
     blocks: list[Block] = []
+    stars = sum(1 for i in today_items if i.starred)
     carried = sum(1 for i in today_items if i.carried)
-    head = f"{len(today_items)} for today" + (f" · {carried} carried over" if carried else "")
+    head = f"{len(today_items)} for today" + (f" · {stars} marked priority" if stars else "") + (f" · {carried} carried over" if carried else "")
     blocks.append(Block(kind="status", module="todo.summary", text=head if today_items else
-                        "Nothing planned for today yet. Tick 'today' next to an item on page 2 to pull it in.",
+                        "Nothing for today yet. Tick 'priority' next to an item on page 2 to put it here.",
                         priority=1, reason="today's list size"))
 
-    def grouped(items, boxes_for, module, priority, first_extra=None):
-        out = []
-        for area in t.areas:
-            for sec in area.sections:
-                its = [i for i in items if i.section == sec.id]
-                if not its:
-                    continue
-                b = Block(kind="todo", module=module, title=f"{area.label} · {sec.label}", priority=priority,
-                          reason=f"open items in {sec.id}",
-                          items=[Item(text=i.text, todo_id=i.id, boxes=boxes_for(i), meta=_todo_note(i, today), note=i.latest_note()) for i in its])
-                out.append(b)
+    def grouped(items, boxes_for, module, priority, first_extra=None, prefix=""):
+        out, groups = [], {}
+        for i in items:
+            groups.setdefault(place(i), []).append(i)
+        for key in sorted(groups):
+            its = groups[key]
+            b = Block(kind="todo", module=module, title=prefix + t.label(its[0]), priority=priority,
+                      reason=f"open items in {its[0].category}" + (f" / {its[0].who}" if its[0].who else ""),
+                      items=[Item(text=i.text, todo_id=i.id, boxes=boxes_for(i), meta=_todo_note(i, today), note=_shown_note(t, i)) for i in its])
+            out.append(b)
         if out and first_extra:
             for k, v in first_extra.items():
                 setattr(out[0], k, v)
         return out
 
-    blocks += grouped(today_items, lambda i: ["done"] + (["misread"] if i.origin == "tablet" and i.needs_review else []), "todo.today", 1)
-    back = grouped(rest, lambda i: ["today", "done"], "todo.backlog", 3, {"page_break_before": True, "labels": ["today", "done"]})
+    day_boxes = lambda i: ["done"] + (["misread"] if i.origin == "tablet" and i.needs_review else [])  # noqa: E731
+    blocks += grouped([i for i in today_items if i.starred], day_boxes, "todo.today", 1, prefix="Priority · ")  # your picks first
+    blocks += grouped([i for i in today_items if not i.starred], day_boxes, "todo.today", 1)
+    back = grouped(rest, lambda i: ["priority", "done"], "todo.backlog", 3, {"page_break_before": True, "labels": ["priority", "done"]})
     blocks += back
     new = [Block(kind="prompt", module="todo.new", prompt_id=pid, input_type="lines3", title=title, priority=1, reason="write-in lines for new items",
                  page_break_before=not back and k == 0)
@@ -516,7 +540,7 @@ def fit_todo(spec: DocSpec, direction: str, notes: dict) -> DocSpec:
         keep = [b for b in spec.blocks if not (b.module == "todo.backlog" and not b.items)]
         first_back = next((b for b in keep if b.module == "todo.backlog"), None)
         if first_back and not first_back.page_break_before:
-            first_back.page_break_before, first_back.labels = True, ["today", "done"]
+            first_back.page_break_before, first_back.labels = True, ["priority", "done"]
         spec.blocks = keep
         more = next((b for b in spec.blocks if b.module == "todo.more"), None)
         if more is None:
