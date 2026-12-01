@@ -37,9 +37,13 @@ mkdir -p bin && cd bin && curl -fsSLO https://github.com/ddvk/rmapi/releases/dow
 | Dashboard | `uv run rm-daily dashboard` → http://127.0.0.1:8765 |
 | Export memory files | `uv run rm-daily export` |
 | Simulated next day (test only) | `uv run rm-daily --profile test generate morning briefing --date 2026-11-30 --as-of 2026-11-30T06:40` |
-| To-do: list (all / today) | `uv run rm-daily todo list` · `… todo list --today` |
-| To-do: add | `uv run rm-daily todo add "text" --section work.other [--day today|tomorrow|YYYY-MM-DD] [--due YYYY-MM-DD]` |
+| To-do: list (all / today) | `uv run rm-daily todo list` · `… todo list --today` · `… todo categories` |
+| To-do: add | `uv run rm-daily todo add "text" --category work.client --who "Client name" [--star] [--due YYYY-MM-DD] [--day today]` |
+| To-do: priority | `… todo prio td-012` · `… todo prio td-012 --off` |
+| To-do: change | `… todo edit td-012 [--text …] [--category …] [--who …|--no-who] [--due …|--no-due]` |
 | To-do: done / drop / reopen / move | `… todo done td-012` · `… todo drop td-012` · `… todo reopen td-012` · `… todo move td-012 tomorrow` |
+
+To-do file (schema v2): items sit in **area → category → who**. Work: client (who = client, required), pipeline, internal, admin, other. Personal: development, relationships, family, health, home & errands, other. **Priority** has two parts: `priority` is yours (the page-2 "priority" box, `todo prio`, or Cowork) and sticks until done or cleared; `inferred` (must / should / could + reason) is recomputed each morning from due dates and carry-overs and never overrides yours. Page 1 = your priorities first, then must, then items planned for today, then should, up to 14. Edits are logged as `field: old → new`.
 
 Morning to-do sheet: with `todo.enabled: true` and a `todo:` entry under `artifacts`, a to-do sheet is generated with the briefing (07:00, catch-up until 12:00). Page 1 is today's list (tick = done; a small "misread?" box on handwritten items drops them for re-entry); page 2 is everything else (tick "today" to pull an item in, or "done") and write-in lines. Ticks are applied to `todo.json` without a model call; unclear ticks wait in the dashboard review queue. Written-in lines become items via `todo_propose` (origin `tablet`, needs review; a date you write becomes the due date). Other handwriting on the sheet — a note beside an item, an arrow to a name, a follow-up under an item — goes through `todo_annotate`: notes are attached to the item and print under it next time, a written day becomes a due date, a follow-up becomes a new item that needs review. Changing either prompt's `version` reprocesses the last three days of sheets once on the next ingest. The briefing's Priorities are the top five of today's list.
 
