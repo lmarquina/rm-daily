@@ -306,6 +306,9 @@ def _apply_annotations(t: todo.TodoFile, actions: list[dict], row: dict, day: da
             aref = f"{row['artifact_id']}:annotation:{h}"
             if not any(i.applied("added", aref) for i in t.items):
                 dup = _dup_of(t, a["text"], {iid} if parent else set())
+                if dup is not None and _from_sheet(dup, row["artifact_id"]):
+                    out.append(f"todo: '{a['text'][:40]}' is {dup.id}, already read from this sheet")
+                    continue
                 if dup is not None:
                     c = t.flag_conflict(field="duplicate", item_id=dup.id, paper=a["text"].strip(), current=dup.text,
                                         current_via=_added_via(dup), paper_ref=row["page_revision_id"], sheet=row["artifact_id"],
@@ -341,6 +344,11 @@ def _earlier_items(t: todo.TodoFile, row: dict) -> list[todo.Item]:
     return [i for i in t.items if any(e.event == "added" and (e.ref or "").startswith(pre) for e in i.history)]
 
 
+def _from_sheet(it: todo.Item, artifact_id: str) -> bool:
+    """Was this item created from handwriting on this same sheet? Then a match is the same writing read twice."""
+    return any(e.event == "added" and (e.ref or "").startswith(f"{artifact_id}:") for e in it.history)
+
+
 def _added_via(it: todo.Item) -> str:
     return next((e.via for e in it.history if e.event in ("added", "seeded")), "")
 
@@ -362,6 +370,8 @@ def _add_proposed(t: todo.TodoFile, items: list[dict], row: dict, day: date) -> 
         ref = f"{row['artifact_id']}:{row['prompt_id']}:{h}"
         if not any(i.applied("added", ref) for i in t.items):
             dup = _dup_of(t, it["text"], {e.id for e in earlier})
+            if dup is not None and _from_sheet(dup, row["artifact_id"]):
+                continue  # the same line, read twice from this sheet (e.g. a write-in that spilled into the margin)
             if dup is not None:  # probably already added by chat/voice: ask instead of adding a twin
                 c = t.flag_conflict(field="duplicate", item_id=dup.id, paper=it["text"], current=dup.text, current_via=_added_via(dup),
                                     paper_ref=row["page_revision_id"], sheet=row["artifact_id"],

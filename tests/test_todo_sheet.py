@@ -497,3 +497,16 @@ def test_cli_lists_and_resolves_conflicts(tcfg, cloud, extractor, tmp_path, caps
     cli.main(base + ["resolve", "cf-001", "--keep", "current"])
     t = load(tcfg)
     assert t.item("td-002").status == "dropped" and t.conflicts[0].resolution == "current"
+
+
+def test_same_line_read_twice_from_one_sheet_is_not_a_conflict(tcfg, cloud, extractor, proposer, annotator, monkeypatch):
+    """Real case: a write-in spilled past the printed lines, so the reader saw it as a write-in AND as a margin note."""
+    def ann(cfg, t, notes, today, item_ids):
+        return {"actions": [{"kind": "new_item", "text": "Send the invoice", "category_id": "work.pipeline", "evidence": "4. Snd th invce"}]}
+
+    monkeypatch.setattr(todo_ingest, "_llm_annotate", ann)
+    a, doc = publish_sheet(tcfg, cloud)
+    tick_on_paper(tcfg, cloud, extractor, doc, 1, {"todo.new.work": {"state": "answered", "transcription": "Send the invoice"},
+                                                   "__extra_ink__": [{"where": "margin", "transcription": "4. Snd th invce", "is_drawing": False}]})
+    t = load(tcfg)
+    assert [i.text for i in t.items if i.origin == "tablet"] == ["Send the invoice"] and not t.conflicts
