@@ -114,7 +114,8 @@ class FakeExtractor:
             r = fields.get(f["prompt_id"], {"state": "blank", "transcription": ""})
             out.append({"prompt_id": f["prompt_id"], "legibility": r.get("legibility", "clear"), **r})
         interp = fields.get("__interpretation__", [])  # scripted model inferences for this ink
-        return {"fields": out, "extra_ink": [], "full_transcription": "", "interpretation": interp}, "fake", {}
+        extra = fields.get("__extra_ink__", [])  # scripted handwriting outside the fields
+        return {"fields": out, "extra_ink": extra, "full_transcription": "", "interpretation": interp}, "fake", {}
 
 
 @pytest.fixture

@@ -46,14 +46,16 @@ briefing:
 # Reasoning steps: each prompt sits next to its output schema so it can move to a skill file later.
 reasoning:
   todo_propose:
-    version: "todo_propose-1"
+    version: "todo_propose-2"
     prompt: |
       Luis handwrote new to-do items on his reMarkable to-do sheet, under the heading "{area_label}".
       The lines below are transcriptions of his handwriting (one line = usually one item; [?] marks an unreadable word).
-      Turn them into to-do items for his list.
+      Today is {today} ({weekday}). Turn them into to-do items for his list.
 
       Rules:
-      - Keep his wording. Fix only obvious transcription noise (stray numbering, a dangling dash). Do not add detail, deadlines or steps.
+      - Keep his wording. Fix only obvious transcription noise (stray numbering, a dangling dash). Do not add detail or steps.
+      - If he wrote a date or a day ("due Friday", "by 12/4", "Tue"), put it in due as YYYY-MM-DD (the next such day on or after today)
+        and drop that phrase from text. Never invent a due date he did not write.
       - One item per line. Split a line only if it clearly holds two separate tasks joined by "and"/";". Skip a line that is empty or only [?].
       - Pick section_id from the list below. If none fits, use the section whose kind is "other".
       - Do not invent items that are not in the lines.
@@ -76,3 +78,48 @@ reasoning:
             properties:
               text: {type: string}
               section_id: {type: string}
+              due: {type: ["string", "null"], description: "YYYY-MM-DD, only if he wrote a date or day"}
+  todo_annotate:
+    version: "todo_annotate-1"
+    prompt: |
+      Luis annotated his printed reMarkable to-do sheet by hand, beyond ticking boxes. Below are the printed items on this page
+      and the handwritten notes found on it (with where each note sits and, if the reader saw it, which item it is next to).
+      Today is {today} ({weekday}). Decide what each note means for his to-do list.
+
+      Actions (use only these):
+      - note: a status remark about one item ("asked Joyce", "-> Ale", "waiting on legal"). text = his words, lightly cleaned. item_id required.
+      - set_due: he wrote a day or date for an existing item ("-> Friday", "Tue"). due = YYYY-MM-DD (next such day on or after today). item_id required.
+        Also add a note with his words.
+      - new_item: the note asks for a new task, often a follow-up of an item ("↳ book the room", "also: call Ana").
+        text = the task in his words; section_id from the list (default to the related item's section); item_id = the related item if any.
+        due only if he wrote one.
+      - ignore: stray marks, dots, scribbles, or anything you cannot read with confidence.
+
+      Rules: never invent content he did not write; keep his wording; an arrow to a name usually means delegated to or waiting on
+      that person (a note, not a new task); one action per meaning; if unsure between note and new_item, prefer note.
+
+      Sections (id: label):
+      {sections}
+
+      Printed items on this page (id | section | text | status | due):
+      {items}
+
+      Handwritten notes:
+      {notes}
+    schema:
+      type: object
+      required: [actions]
+      properties:
+        actions:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [kind, evidence]
+            properties:
+              kind: {type: string, enum: [note, set_due, new_item, ignore]}
+              item_id: {type: ["string", "null"]}
+              text: {type: ["string", "null"]}
+              section_id: {type: ["string", "null"]}
+              due: {type: ["string", "null"]}
+              evidence: {type: string, description: "the handwritten note this action comes from, verbatim"}
