@@ -93,6 +93,33 @@ class Inferred(BaseModel):
     as_of: date
 
 
+class Conflict(BaseModel):
+    """A change from paper that disagrees with a change made elsewhere (chat, voice, CLI) since the sheet was printed.
+    Nothing is applied until Luis picks one; the current value stays meanwhile."""
+    model_config = ConfigDict(extra="allow")
+    id: str
+    item_id: str | None = None
+    field: Literal["status", "due", "priority", "duplicate"]
+    base: str | None = None  # value printed on the sheet
+    paper: str | None = None  # what the ink asks for
+    current: str | None = None  # value in the file now
+    current_via: str = ""  # who set the current value (chat, cli, …)
+    paper_ref: str  # page revision the ink came from
+    sheet: str = ""  # artifact id of the sheet
+    detected_at: str
+    status: Literal["open", "resolved"] = "open"
+    resolution: Literal["paper", "current"] | None = None
+    resolved_at: str | None = None
+    resolved_via: str | None = None
+    detail: dict = Field(default_factory=dict)  # e.g. a proposed item's text/category for duplicates
+
+
+# event → the item field it changes (notes never conflict: they only add)
+FIELD_OF_EVENT = {"done": "status", "reopened": "status", "dropped": "status",
+                  "prioritized": "priority", "unprioritized": "priority"}
+LOCAL_CHANNELS = ("tablet", "app")  # changes that come from the sheet itself or the app's own bookkeeping
+
+
 class Item(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: str
@@ -125,6 +152,34 @@ class Item(BaseModel):
     def latest_note(self) -> str:
         return next((e.detail or "" for e in reversed(self.history) if e.event == "noted"), "")
 
+    def value(self, field: str) -> str | None:
+        """An item field as a plain string, for comparing paper vs current."""
+        if field == "status":
+            return self.status
+        if field == "due":
+            return self.due.isoformat() if self.due else None
+        if field == "priority":
+            return "on" if self.starred else "off"
+        raise KeyError(field)
+
+    def changed_elsewhere_since(self, field: str, since: datetime | None) -> Event | None:
+        """The latest change to `field` made outside the sheet (chat, voice, CLI…) after `since`, if any."""
+        if since is None:
+            return None
+        for e in reversed(self.history):
+            f = FIELD_OF_EVENT.get(e.event) or ("due" if e.event == "edited" and (e.detail or "").find("due:") >= 0 else None)
+            if f != field or e.via in LOCAL_CHANNELS or not e.at or len(e.at) <= 10:
+                continue
+            try:
+                when = datetime.fromisoformat(e.at)
+            except ValueError:
+                continue
+            if when.tzinfo is None:
+                when = when.astimezone()
+            if when >= since:  # same second counts; the printed-value check in the merge keeps that safe
+                return e
+        return None
+
     def touched_by_user(self) -> bool:
         """Changed after creation by Luis or an assistant (not by tablet reading)? Then automated refinements leave it alone."""
         return any(e.event in ("edited", "added") and e.via not in ("tablet", "app", "") for e in self.history[1:])
@@ -138,6 +193,7 @@ class TodoFile(BaseModel):
     areas: list[Area] = Field(default_factory=list)
     next_id: int = Field(1, ge=1)
     items: list[Item] = Field(default_factory=list)
+    conflicts: list[Conflict] = Field(default_factory=list)
 
     # ---------- lookups ----------
 
@@ -282,6 +338,50 @@ class TodoFile(BaseModel):
         self._event(it, "noted", via, ref, at, text[:200])
         return it
 
+    # ---------- conflicts ----------
+
+    def open_conflicts(self) -> list[Conflict]:
+        return [c for c in self.conflicts if c.status == "open"]
+
+    def flag_conflict(self, *, field: str, paper_ref: str, item_id: str | None = None, base: str | None = None,
+                      paper: str | None = None, current: str | None = None, current_via: str = "", sheet: str = "",
+                      detail: dict | None = None, at: datetime | None = None) -> Conflict:
+        """Record a conflict once per (item, field, page revision); re-ingesting the same ink does not duplicate it."""
+        for c in self.conflicts:
+            if c.item_id == item_id and c.field == field and c.paper_ref == paper_ref and c.detail.get("text") == (detail or {}).get("text"):
+                return c
+        c = Conflict(id=f"cf-{len(self.conflicts) + 1:03d}", item_id=item_id, field=field, base=base, paper=paper, current=current,
+                     current_via=current_via, paper_ref=paper_ref, sheet=sheet, detail=detail or {},
+                     detected_at=(at or datetime.now().astimezone()).isoformat(timespec="seconds"))
+        self.conflicts.append(c)
+        return c
+
+    def resolve_conflict(self, conflict_id: str, keep: Literal["paper", "current"], *, via: str, ref: str | None = None,
+                         today: date | None = None, at: datetime | None = None) -> Conflict:
+        """Settle a conflict. keep='paper' applies what the ink asked for; keep='current' leaves the file as it is."""
+        c = next((x for x in self.conflicts if x.id == conflict_id), None)
+        if c is None:
+            raise KeyError(f"no conflict {conflict_id}")
+        if c.status == "resolved":
+            return c
+        r = ref or f"resolve:{c.id}"
+        if keep == "paper":
+            if c.field == "duplicate":
+                d = c.detail
+                self.add(d["text"], d["category"], who=d.get("who"), via="tablet", origin="tablet", needs_review=True,
+                         due=date.fromisoformat(d["due"]) if d.get("due") else None,
+                         planned_for=date.fromisoformat(d["planned_for"]) if d.get("planned_for") else None, today=today, ref=d.get("ref"))
+            elif c.field == "status":
+                {"done": lambda: self.done(c.item_id, via=via, ref=r, today=today), "open": lambda: self.reopen(c.item_id, via=via, ref=r),
+                 "dropped": lambda: self.drop(c.item_id, via=via, ref=r, today=today)}[c.paper]()
+            elif c.field == "due":
+                self.edit(c.item_id, via=via, ref=r, due=date.fromisoformat(c.paper) if c.paper else None, clear_due=not c.paper)
+            elif c.field == "priority":
+                self.set_priority(c.item_id, c.paper == "on", via=via, ref=r)
+        c.status, c.resolution, c.resolved_via = "resolved", keep, via
+        c.resolved_at = (at or datetime.now().astimezone()).isoformat(timespec="seconds")
+        return c
+
     def carry_over(self, today: date, *, via: str = "app", at: datetime | None = None) -> list[Item]:
         """Move every open item planned for an earlier day to today (carried + 1, once per day however many days passed)."""
         moved = []
@@ -380,6 +480,8 @@ def save(path: Path, todo: TodoFile, *, read_rev: int | None = None) -> TodoFile
     todo.rev = expected + 1
     todo.updated_at = datetime.now().astimezone().isoformat(timespec="seconds")
     data = todo.model_dump(mode="json")
+    if not data.get("conflicts"):
+        data.pop("conflicts", None)  # keep the file unchanged until there is something to show
     for it in data["items"]:  # keep optional event fields off the file when unset (item nulls like due stay explicit)
         it["history"] = [{k: v for k, v in e.items() if not (k in ("ref", "detail", "via") and v in (None, ""))} for e in it["history"]]
     text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
