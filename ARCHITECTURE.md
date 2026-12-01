@@ -30,6 +30,8 @@
 | Claude via CLI | `claude -p` subprocesses started by the app | reasoning steps below; claude.ai connectors (Gmail) load here |
 | Claude cloud surfaces | Cowork / Claude Code sessions | read the exported folder; may edit `todo/todo.json` |
 
+Concurrency for the to-do file has two layers: `rev` prevents lost writes (a stale writer re-reads), and a three-way merge prevents silent overrides — each sheet stores the printed state of every item (`base`), and ink is applied only if the field was not changed by another channel since printing; otherwise it becomes a `conflict` for Luis to settle (paper, sheet box, chat or CLI).
+
 To-do ticks are not a reasoning step: `todo_ingest.on_page` maps `todo.<id>.done|today|misread` fields to list operations deterministically.
 
 ## Reasoning steps
