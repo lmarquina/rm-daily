@@ -86,12 +86,19 @@ def process_requests(cfg: WorkspaceConfig, profile: str, now: datetime, rep: dic
     else:
         try:
             try:
-                ingest(cfg, profile)  # pick up ticks already synced, so the new sheet reflects them
+                # explicit request: read synced ink now (skip the stability wait), merging it with chat edits
+                ing = ingest(cfg, profile, force=True)
+                result["ingest"] = {"changed_docs": len(ing.get("changed_docs", [])), "todo": ing.get("todo", []), "errors": ing.get("errors", [])}
             except db.LockBusy:
                 pass
             r = generate(cfg, profile, ["todo"], now.date(), now, regenerate=True, trigger="request")
             a = r["artifacts"][0]
             result.update({"status": a.get("state"), "revision": a.get("revision"), "rm_path": a.get("rm_path"), "run_id": r["run_id"]})
+            from . import todo as todo_mod
+            from .compose import conflict_text
+
+            tf = todo_mod.load(todo_mod.path_for(cfg.project_root))
+            result["conflicts"] = [{"id": c.id, "text": conflict_text(tf, c)} for c in tf.open_conflicts()]
         except db.LockBusy as e:
             rep["requests"] = {"status": f"waiting: {e}"}  # leave the files; launchd re-runs shortly
             return

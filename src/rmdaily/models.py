@@ -26,6 +26,7 @@ class Item(BaseModel):
     todo_id: str = ""
     boxes: list[str] = Field(default_factory=list)
     note: str = ""  # latest handwritten status note, printed small under the item
+    base: dict = Field(default_factory=dict)  # to-do item state as printed (status/due/priority): the merge base for ink
 
 
 class Block(BaseModel):

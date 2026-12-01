@@ -78,6 +78,8 @@ def on_page(con, cfg: WorkspaceConfig, art: dict, page_revision_id: str, *, only
     op_ref = ref or page_revision_id
     log: list[str] = []
 
+    since, bases = sheet_state(art)
+
     def apply(t: todo.TodoFile) -> list[str]:
         out = []
         for o in obs:
@@ -88,37 +90,95 @@ def on_page(con, cfg: WorkspaceConfig, art: dict, page_revision_id: str, *, only
             if o.get("needs_review") and not o.get("corrected") and st in ("checked", "erased"):
                 out.append(f"todo: {item_id}.{box} needs review; not applied")
                 continue
+            if item_id.startswith("cf-"):  # a 'Needs your call' box on the sheet
+                if st == "checked" and box in ("paper", "current") and any(c.id == item_id and c.status == "open" for c in t.conflicts):
+                    t.resolve_conflict(item_id, box, via="tablet", ref=f"{op_ref}:resolve", today=day)
+                    out.append(f"todo: {item_id} resolved, kept {box}")
+                continue
             try:
                 t.item(item_id)
             except KeyError:
                 out.append(f"todo: {item_id} no longer in the list; {box} ignored")
                 continue
             if box == "done" and st == "checked":
-                t.done(item_id, via="tablet", ref=op_ref, today=day)
-                out.append(f"todo: {item_id} done")
+                out.append(merge(t, item_id, "status", "done", lambda: t.done(item_id, via="tablet", ref=op_ref, today=day), since, bases, op_ref, art))
             elif box == "done" and st == "erased":
-                t.reopen(item_id, via="tablet", ref=op_ref)
-                out.append(f"todo: {item_id} reopened (tick erased)")
-            elif box == "priority" and st == "checked":
-                t.set_priority(item_id, True, via="tablet", ref=op_ref)
-                out.append(f"todo: {item_id} ★ priority")
-            elif box == "priority" and st == "erased":
-                t.set_priority(item_id, False, via="tablet", ref=op_ref)
-                out.append(f"todo: {item_id} priority cleared (tick erased)")
-            elif box == "today" and st == "checked":  # sheets printed before the ★ box existed
+                out.append(merge(t, item_id, "status", "open", lambda: t.reopen(item_id, via="tablet", ref=op_ref), since, bases, op_ref, art))
+            elif box == "priority" and st in ("checked", "erased"):
+                on = st == "checked"
+                out.append(merge(t, item_id, "priority", "on" if on else "off",
+                                 lambda: t.set_priority(item_id, on, via="tablet", ref=op_ref), since, bases, op_ref, art))
+            elif box == "today" and st == "checked":  # sheets printed before the priority box existed
                 t.move(item_id, day, via="tablet", ref=op_ref)
                 out.append(f"todo: {item_id} planned for {day}")
             elif box == "misread" and st == "checked":
-                it = t.drop(item_id, via="tablet", ref=op_ref, today=day)
-                it.needs_review = True  # shows up in the dashboard as a misread item to re-enter
-                out.append(f"todo: {item_id} dropped as misread")
-        return out
+                def drop_misread():
+                    t.drop(item_id, via="tablet", ref=op_ref, today=day).needs_review = True  # shows in review to re-enter
+                out.append(merge(t, item_id, "status", "dropped", drop_misread, since, bases, op_ref, art))
+        return [x for x in out if x]
 
     log += _mutate(cfg, apply)
     if ref is None:
         log += queue_write_ins(con, art, page_revision_id, [o for o in obs if o["prompt_id"] in WRITE_IN_AREA])
         log += queue_annotations(con, art, page_revision_id)
     return log
+
+
+def sheet_state(art: dict) -> tuple[datetime | None, dict]:
+    """When the sheet reached the tablet, and what it printed for each to-do item (the merge base for its ink)."""
+    since = None
+    stamp = art.get("published_at") or art.get("created_at")
+    if stamp:
+        try:
+            since = datetime.fromisoformat(stamp)
+            since = since if since.tzinfo else since.replace(tzinfo=timezone.utc)
+        except ValueError:
+            since = None
+    bases: dict = {}
+    try:
+        for b in json.loads(art.get("content_json") or "{}").get("blocks", []):
+            for it in b.get("items") or []:
+                tid = it.get("todo_id") or (it.get("meta", "").split(".")[1] if it.get("meta", "").startswith("todo.") else "")
+                if tid and it.get("base"):
+                    bases[tid] = it["base"]
+    except (ValueError, IndexError):
+        pass
+    return since, bases
+
+
+def merge(t: todo.TodoFile, item_id: str, field: str, paper: str, apply, since, bases: dict, ref: str, art: dict) -> str:
+    """Three-way merge for one field. base = printed value, paper = what the ink asks, current = the file now.
+    Apply when nobody else changed the field since printing; do nothing when paper already agrees; otherwise flag a
+    conflict and keep the current value until Luis decides."""
+    it = t.item(item_id)
+    cur = it.value(field)
+    if cur == paper:
+        return ""
+    base = (bases.get(item_id) or {}).get(field)
+    other = it.changed_elsewhere_since(field, since)
+    if other is not None and (base is None or cur != base):
+        c = t.flag_conflict(field=field, item_id=item_id, base=base, paper=paper, current=cur, current_via=other.via,
+                            paper_ref=ref, sheet=art["id"])
+        return f"todo: {item_id} {field} conflict {c.id} (paper: {paper}, now: {cur} via {other.via})"
+    apply()
+    return f"todo: {item_id} {field} → {paper}"
+
+
+def _dup_of(t: todo.TodoFile, text: str, exclude: set[str]) -> todo.Item | None:
+    """An open item that says the same thing (normalised text equal, or one contains the other with 3+ words)."""
+    from difflib import SequenceMatcher
+
+    n = _norm(text)
+    for it in t.items:
+        if it.status != "open" or it.id in exclude:
+            continue
+        m = _norm(it.text)
+        if not n or not m:
+            continue
+        short, long_ = sorted((n, m), key=len)
+        if n == m or (len(short.split()) >= 3 and short in long_) or SequenceMatcher(None, n, m).ratio() >= 0.88:
+            return it
+    return None
 
 
 def _page_notes(con, page_revision_id: str) -> list[dict]:
@@ -222,8 +282,9 @@ def _place(t: todo.TodoFile, category: str | None, who: str | None, area: str, f
     return t.other_category(area), who
 
 
-def _apply_annotations(t: todo.TodoFile, actions: list[dict], row: dict, day: date) -> list[str]:
+def _apply_annotations(t: todo.TodoFile, actions: list[dict], row: dict, day: date, art: dict | None = None) -> list[str]:
     out = []
+    since, bases = sheet_state(art) if art else (None, {})
     for k, a in enumerate(actions or []):
         kind, iid = a.get("kind"), a.get("item_id")
         ref = f"{row['page_revision_id']}:ann:{k}"
@@ -233,16 +294,27 @@ def _apply_annotations(t: todo.TodoFile, actions: list[dict], row: dict, day: da
             t.note(iid, a.get("text") or ev, via="tablet", ref=ref)
             out.append(f"todo: {iid} note '{(a.get('text') or ev)[:60]}'")
         elif kind == "set_due" and known and _due(a.get("due")):
-            t.edit(iid, via="tablet", ref=ref, due=_due(a.get("due")))
+            new_due = _due(a.get("due"))
+            out.append(merge(t, iid, "due", new_due.isoformat(), lambda iid=iid, ref=ref, new_due=new_due: t.edit(iid, via="tablet", ref=ref, due=new_due),
+                             since, bases, row["page_revision_id"], art or {"id": row["artifact_id"]}) or f"todo: {iid} due already {a['due']}")
             t.note(iid, a.get("text") or ev, via="tablet", ref=ref)
-            out.append(f"todo: {iid} due {a['due']}")
         elif kind == "new_item" and (a.get("text") or "").strip():
             parent = t.item(iid) if known else None
             area = parent.area if parent else ((a.get("category_id") or "work.").split(".")[0] or "work")
             cat, who = _place(t, a.get("category_id"), a.get("who"), area, (parent.category, parent.who) if parent else None)
             h = hashlib.sha1(a["text"].strip().lower().encode()).hexdigest()[:10]
+            aref = f"{row['artifact_id']}:annotation:{h}"
+            if not any(i.applied("added", aref) for i in t.items):
+                dup = _dup_of(t, a["text"], {iid} if parent else set())
+                if dup is not None:
+                    c = t.flag_conflict(field="duplicate", item_id=dup.id, paper=a["text"].strip(), current=dup.text,
+                                        current_via=_added_via(dup), paper_ref=row["page_revision_id"], sheet=row["artifact_id"],
+                                        detail={"text": a["text"].strip(), "category": cat, "who": who, "due": a.get("due") if _due(a.get("due")) else None,
+                                                "ref": aref})
+                    out.append(f"todo: possible duplicate {c.id} (like {dup.id}) from a note")
+                    continue
             x = t.add(a["text"], cat, who=who, via="tablet", origin="tablet", needs_review=True, due=_due(a.get("due")), today=day,
-                      ref=f"{row['artifact_id']}:annotation:{h}")
+                      ref=aref)
             if parent:
                 t.note(x.id, f"follow-up of {iid}", via="tablet", ref=f"{ref}:parent")
             out.append(f"todo: proposed {x.id} from a note" + (f" (follow-up of {iid})" if parent else ""))
@@ -269,8 +341,12 @@ def _earlier_items(t: todo.TodoFile, row: dict) -> list[todo.Item]:
     return [i for i in t.items if any(e.event == "added" and (e.ref or "").startswith(pre) for e in i.history)]
 
 
+def _added_via(it: todo.Item) -> str:
+    return next((e.via for e in it.history if e.event in ("added", "seeded")), "")
+
+
 def _add_proposed(t: todo.TodoFile, items: list[dict], row: dict, day: date) -> list[str]:
-    added, updated = [], []
+    added, updated, flagged = [], [], []
     earlier = _earlier_items(t, row)
     for it in items:
         n = _norm(it["text"])
@@ -283,10 +359,21 @@ def _add_proposed(t: todo.TodoFile, items: list[dict], row: dict, day: date) -> 
             continue
         # ref by content, so the same line in a later revision of the page is not added twice
         h = hashlib.sha1(it["text"].lower().encode()).hexdigest()[:10]
+        ref = f"{row['artifact_id']}:{row['prompt_id']}:{h}"
+        if not any(i.applied("added", ref) for i in t.items):
+            dup = _dup_of(t, it["text"], {e.id for e in earlier})
+            if dup is not None:  # probably already added by chat/voice: ask instead of adding a twin
+                c = t.flag_conflict(field="duplicate", item_id=dup.id, paper=it["text"], current=dup.text, current_via=_added_via(dup),
+                                    paper_ref=row["page_revision_id"], sheet=row["artifact_id"],
+                                    detail={"text": it["text"], "category": it["category_id"], "who": it.get("who"), "due": it.get("due"),
+                                            "planned_for": day.isoformat(), "ref": ref})
+                flagged.append(f"{c.id} (like {dup.id})")
+                continue
         x = t.add(it["text"], it["category_id"], who=it.get("who"), via="tablet", origin="tablet", needs_review=True, planned_for=day,
-                  today=day, due=_due(it.get("due")), ref=f"{row['artifact_id']}:{row['prompt_id']}:{h}")
+                  today=day, due=_due(it.get("due")), ref=ref)
         added.append(x.id)
     out = [f"todo: proposed {', '.join(added)} from {row['prompt_id']}"] if added else []
+    out += [f"todo: possible duplicate {', '.join(flagged)} from {row['prompt_id']}"] if flagged else []
     return out + ([f"todo: refined {', '.join(updated)} from {row['prompt_id']}"] if updated else [])
 
 
@@ -314,9 +401,10 @@ def process_proposals(con, cfg: WorkspaceConfig, report: dict, *, force: bool = 
                     "SELECT DISTINCT prompt_id FROM field WHERE artifact_id=? AND prompt_id LIKE 'todo.td-%'", (row["artifact_id"],))]
                 actions = _llm_annotate(cfg, t0, lines, day, ids).get("actions", [])
                 output = {"actions": actions}
+                art_row = con.execute("SELECT * FROM artifact WHERE id=?", (row["artifact_id"],)).fetchone()
 
-                def fn(t, actions=actions, row=row, day=day):
-                    return _apply_annotations(t, actions, row, day)
+                def fn(t, actions=actions, row=row, day=day, art=dict(art_row) if art_row else None):
+                    return _apply_annotations(t, actions, row, day, art)
             else:
                 area = next((a for a in t0.areas if a.id == row["area_id"]), None)
                 if area is None:

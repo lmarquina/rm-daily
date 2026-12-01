@@ -242,6 +242,19 @@ def export_all(con, cfg) -> dict:
             dl.append(f"- {d['local_date']} {d['type']} p{(d['page_index'] or 0) + 1} [{kind}]: {str(it.get('transcription') or '')[:300]} (image `{img}`)")
     if dl:
         cc += ["", "## Drawings and extra ink (description is model_interpretation; see image)"] + dl[:8]
+    try:
+        from . import todo as todo_mod
+        from .compose import conflict_text
+
+        tp = todo_mod.path_for(root)
+        if tp.exists():
+            tf = todo_mod.load(tp)
+            if tf.open_conflicts():
+                cc += ["", "## To-do conflicts needing Luis's call (paper vs chat/voice; nothing applied until he picks)"]
+                cc += [f"- {c.id}: {conflict_text(tf, c)} — resolve with `rm-daily todo resolve {c.id} --keep paper|current` or by editing todo.json"
+                       for c in tf.open_conflicts()[:10]]
+    except Exception:  # noqa: BLE001  the context file must still be written
+        pass
     cc += ["", "## Open loops"] + ([f"- {m['text']} ({m['local_date']}, {m['origin']})" for m in open_kinds[:12]] or ["- none"])
     cc += ["", "## Recent documents"]
     for a in arts[:9]:

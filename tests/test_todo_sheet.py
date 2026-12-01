@@ -386,3 +386,114 @@ def test_launchd_job_watches_the_request_folder(tcfg):
     assert _plist(tcfg, "test")["QueueDirectories"] == [str(requests_dir(tcfg))]
     tcfg.todo.enabled = False
     assert "QueueDirectories" not in _plist(tcfg, "test")
+
+
+# ---------- paper vs chat/voice: three-way merge ----------
+
+def chat(tcfg, fn):
+    """Simulate a chat/voice edit made after the sheet was printed."""
+    p = todo.path_for(tcfg.project_root)
+    t = todo.load(p)
+    fn(t)
+    todo.save(p, t)
+
+
+def tick_on_paper(tcfg, cloud, extractor, doc, page, fields):
+    rm = cloud.write(doc["id"], page, F.write_text(str(len(cloud.docs)) + str(fields)[:8], 60, 300 + 7 * page))["rm"]
+    extractor.expect(rm, fields)
+    return ingest(tcfg, "test", force=True)
+
+
+def test_paper_done_vs_chat_drop_is_a_conflict_and_nothing_changes(tcfg, cloud, extractor):
+    a, doc = publish_sheet(tcfg, cloud)
+    chat(tcfg, lambda t: t.drop("td-002", via="chat"))
+    tick_on_paper(tcfg, cloud, extractor, doc, 0, {"todo.td-002.done": {"state": "checked", "value": True}})
+    t = load(tcfg)
+    assert t.item("td-002").status == "dropped"  # current value kept
+    [c] = t.open_conflicts()
+    assert (c.item_id, c.field, c.base, c.paper, c.current, c.current_via) == ("td-002", "status", "open", "done", "dropped", "chat")
+    ingest(tcfg, "test", force=True)
+    assert len(load(tcfg).conflicts) == 1  # re-reading the same ink does not add another
+
+
+def test_paper_and_chat_agree_is_not_a_conflict(tcfg, cloud, extractor):
+    a, doc = publish_sheet(tcfg, cloud)
+    chat(tcfg, lambda t: t.done("td-002", via="chat"))
+    tick_on_paper(tcfg, cloud, extractor, doc, 0, {"todo.td-002.done": {"state": "checked", "value": True}})
+    t = load(tcfg)
+    assert t.item("td-002").status == "done" and not t.conflicts
+
+
+def test_chat_edit_before_printing_never_conflicts(tcfg, cloud, extractor):
+    chat(tcfg, lambda t: t.drop("td-009", via="chat"))
+    chat(tcfg, lambda t: t.reopen("td-009", via="chat"))  # changed and changed back, all before printing
+    a, doc = publish_sheet(tcfg, cloud)
+    tick_on_paper(tcfg, cloud, extractor, doc, 0, {"todo.td-009.done": {"state": "checked", "value": True}})
+    t = load(tcfg)
+    assert t.item("td-009").status == "done" and not t.conflicts
+
+
+def test_paper_due_vs_chat_due_is_a_conflict(tcfg, cloud, extractor, annotator):
+    a, doc = publish_sheet(tcfg, cloud)
+    chat(tcfg, lambda t: t.edit("td-003", via="chat", due=date(2026, 12, 8)))  # voice: "make it due next Tuesday"
+    tick_on_paper(tcfg, cloud, extractor, doc, 1, {"__extra_ink__": [{"where": "right of td-003", "transcription": "-> Friday", "is_drawing": False}]})
+    t = load(tcfg)
+    assert t.item("td-003").due == date(2026, 12, 8)
+    [c] = t.open_conflicts()
+    assert (c.field, c.base, c.paper, c.current) == ("due", "2026-12-01", "2026-12-04", "2026-12-08")
+    assert t.item("td-003").latest_note() == "Friday"  # the note itself is kept; notes never conflict
+
+
+def test_note_plus_category_change_do_not_conflict(tcfg, cloud, extractor, annotator):
+    a, doc = publish_sheet(tcfg, cloud)
+    chat(tcfg, lambda t: t.edit("td-001", via="chat", category="work.pipeline", who="Prospect X"))
+    tick_on_paper(tcfg, cloud, extractor, doc, 1, {"__extra_ink__": [{"where": "right of td-001", "transcription": "-> asked Jo", "is_drawing": False}]})
+    t = load(tcfg)
+    assert t.item("td-001").latest_note() == "asked Jo" and t.item("td-001").category == "work.pipeline" and not t.conflicts
+
+
+def test_write_in_matching_a_chat_item_is_a_duplicate_question(tcfg, cloud, extractor, proposer):
+    a, doc = publish_sheet(tcfg, cloud)
+    chat(tcfg, lambda t: t.add("Buy coffee beans", "personal.home", via="chat"))
+    tick_on_paper(tcfg, cloud, extractor, doc, 1, {"todo.new.personal": {"state": "answered", "transcription": "buy coffee beans"}})
+    t = load(tcfg)
+    assert [i.text for i in t.items if "coffee" in i.text.lower()] == ["Buy coffee beans"]  # no twin
+    [c] = t.open_conflicts()
+    assert c.field == "duplicate" and c.paper == "buy coffee beans" and c.current_via == "chat"
+
+
+def test_conflicts_print_first_and_a_paper_tick_resolves_them(tcfg, cloud, extractor, proposer):
+    a, doc = publish_sheet(tcfg, cloud)
+    chat(tcfg, lambda t: t.drop("td-002", via="chat"))
+    chat(tcfg, lambda t: t.add("Buy coffee beans", "personal.home", via="chat"))
+    tick_on_paper(tcfg, cloud, extractor, doc, 0, {"todo.td-002.done": {"state": "checked", "value": True}})
+    tick_on_paper(tcfg, cloud, extractor, doc, 1, {"todo.new.personal": {"state": "answered", "transcription": "buy coffee beans"}})
+    a2 = generate(tcfg, "test", ["todo"], D, at(D, 15), regenerate=True)["artifacts"][0]
+    man = json.loads(Path(a2["pdf"]).with_suffix(".manifest.json").read_text())
+    ids = [f["prompt_id"] for f in man["pages"][0]["fields"]]
+    assert ids[:4] == ["todo.cf-001.paper", "todo.cf-001.current", "todo.cf-002.paper", "todo.cf-002.current"]  # top of page 1
+    doc2 = next(x for x in cloud.docs.values() if x["id"] == a2["rm_doc_id"])
+    tick_on_paper(tcfg, cloud, extractor, doc2, 0, {"todo.cf-001.paper": {"state": "checked", "value": True},
+                                                    "todo.cf-002.paper": {"state": "checked", "value": True}})
+    t = load(tcfg)
+    assert not t.open_conflicts()
+    assert t.item("td-002").status == "done"  # paper kept
+    assert len([i for i in t.items if "coffee" in i.text.lower()]) == 2  # 'add it anyway'
+
+
+def test_cli_lists_and_resolves_conflicts(tcfg, cloud, extractor, tmp_path, capsys):
+    import yaml
+
+    from rmdaily import cli
+
+    a, doc = publish_sheet(tcfg, cloud)
+    chat(tcfg, lambda t: t.drop("td-002", via="chat"))
+    tick_on_paper(tcfg, cloud, extractor, doc, 0, {"todo.td-002.done": {"state": "checked", "value": True}})
+    cfg_path = tmp_path / "ws.yaml"
+    cfg_path.write_text(yaml.safe_dump(tcfg.model_dump(mode="json")))
+    base = ["--profile", "test", "--config", str(cfg_path), "todo"]
+    cli.main(base + ["conflicts"])
+    assert "cf-001" in capsys.readouterr().out
+    cli.main(base + ["resolve", "cf-001", "--keep", "current"])
+    t = load(tcfg)
+    assert t.item("td-002").status == "dropped" and t.conflicts[0].resolution == "current"
