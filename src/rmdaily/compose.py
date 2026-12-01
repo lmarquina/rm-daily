@@ -480,7 +480,7 @@ def plan_todo(ctx: Context) -> tuple[list[Block], dict]:
                     continue
                 b = Block(kind="todo", module=module, title=f"{area.label} · {sec.label}", priority=priority,
                           reason=f"open items in {sec.id}",
-                          items=[Item(text=i.text, todo_id=i.id, boxes=boxes_for(i), meta=_todo_note(i, today)) for i in its])
+                          items=[Item(text=i.text, todo_id=i.id, boxes=boxes_for(i), meta=_todo_note(i, today), note=i.latest_note()) for i in its])
                 out.append(b)
         if out and first_extra:
             for k, v in first_extra.items():
