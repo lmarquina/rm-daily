@@ -1,0 +1,282 @@
+{
+  "schema_version": 1,
+  "rev": 1,
+  "updated_at": "2026-11-30T09:00:00-07:00",
+  "seeded_from": {
+    "title": "invented sample for development",
+    "url": "",
+    "doc_rev": 0
+  },
+  "status_values": [
+    "open",
+    "done",
+    "dropped"
+  ],
+  "areas": [
+    {
+      "id": "work",
+      "label": "Work",
+      "sections": [
+        {
+          "id": "work.client.alpha",
+          "kind": "client",
+          "label": "Client Alpha"
+        },
+        {
+          "id": "work.client.beta",
+          "kind": "client",
+          "label": "Client Beta"
+        },
+        {
+          "id": "work.other",
+          "kind": "other",
+          "label": "Other"
+        },
+        {
+          "id": "work.admin",
+          "kind": "admin",
+          "label": "Administrative"
+        }
+      ]
+    },
+    {
+      "id": "personal",
+      "label": "Personal",
+      "sections": [
+        {
+          "id": "personal.development",
+          "kind": "section",
+          "label": "Personal development"
+        },
+        {
+          "id": "personal.relationships",
+          "kind": "section",
+          "label": "Relationships"
+        },
+        {
+          "id": "personal.family",
+          "kind": "section",
+          "label": "Family"
+        },
+        {
+          "id": "personal.gym",
+          "kind": "section",
+          "label": "Gym"
+        },
+        {
+          "id": "personal.other",
+          "kind": "section",
+          "label": "Other"
+        }
+      ]
+    }
+  ],
+  "next_id": 11,
+  "items": [
+    {
+      "id": "td-001",
+      "text": "Draft the workshop agenda",
+      "section": "work.client.alpha",
+      "status": "open",
+      "due": "2026-12-02",
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-002",
+      "text": "Review the pricing sheet",
+      "section": "work.client.alpha",
+      "status": "open",
+      "due": null,
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-003",
+      "text": "Send the kickoff notes",
+      "section": "work.client.beta",
+      "status": "open",
+      "due": "2026-12-01",
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-004",
+      "text": "Update the team wiki",
+      "section": "work.other",
+      "status": "done",
+      "due": null,
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": "2026-11-30",
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        },
+        {
+          "at": null,
+          "event": "done",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-005",
+      "text": "File the expense report",
+      "section": "work.admin",
+      "status": "open",
+      "due": "2026-12-04",
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-006",
+      "text": "Read two chapters",
+      "section": "personal.development",
+      "status": "open",
+      "due": null,
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-007",
+      "text": "Call an old friend",
+      "section": "personal.relationships",
+      "status": "open",
+      "due": null,
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-008",
+      "text": "Plan the weekend visit",
+      "section": "personal.family",
+      "status": "open",
+      "due": null,
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-009",
+      "text": "Leg day",
+      "section": "personal.gym",
+      "status": "open",
+      "due": null,
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "td-010",
+      "text": "Fix the bike tyre",
+      "section": "personal.other",
+      "status": "open",
+      "due": null,
+      "planned_for": null,
+      "created": "2026-11-29",
+      "closed": null,
+      "carried": 0,
+      "origin": "seed",
+      "needs_review": false,
+      "history": [
+        {
+          "at": "2026-11-29",
+          "event": "seeded",
+          "via": "fixture"
+        }
+      ]
+    }
+  ]
+}

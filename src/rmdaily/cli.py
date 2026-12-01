@@ -41,23 +41,38 @@ def _todo_cmd(a, cfg):
     t = todo.load(path)
     if a.todo_cmd == "list":
         items = t.today_list(today, cfg.todo.max_today) if a.today else [i for i in t.items if i.status == "open"]
-        labels = {s.id: f"{ar.label} / {s.label}" for ar in t.areas for s in ar.sections}
+        if not a.today:
+            t.infer(today)
+            order = t.category_order()
+            items.sort(key=lambda i: (order.get(i.category, 99), (i.who or "").lower(), i.id))
         for i in items:
-            extra = [f"due {i.due}" if i.due else "", f"planned {i.planned_for}" if i.planned_for and not a.today else "",
-                     f"carried {i.carried}x" if i.carried else "", "needs review" if i.needs_review else ""]
-            print(f"{i.id}  [{labels.get(i.section, i.section)}]  {i.text}" + "".join(f"  · {x}" for x in extra if x))
+            why = "★" if i.starred else (i.inferred.reason if i.inferred and i.inferred.reason else "")
+            extra = [why, f"planned {i.planned_for}" if i.planned_for and not a.today else "", "needs review" if i.needs_review else ""]
+            print(f"{i.id}  [{t.label(i)}]  {i.text}" + "".join(f"  · {x}" for x in extra if x))
         print(f"-- {len(items)} item(s), rev {t.rev}")
+        return
+    if a.todo_cmd == "categories":
+        for ar in t.areas:
+            for c in ar.categories:
+                print(f"{c.id:26} {ar.label} · {c.label}  (who: {c.who})")
         return
     read_rev = t.rev
     if a.todo_cmd == "add":
-        it = t.add(a.text, a.section, via="cli", origin="chat", planned_for=day(a.day) if a.day else None,
+        it = t.add(a.text, a.category, who=a.who, via="cli", origin="chat", planned_for=day(a.day) if a.day else None,
                    due=date.fromisoformat(a.due) if a.due else None, today=today)
+        if a.star:
+            t.set_priority(it.id, True, via="cli")
     elif a.todo_cmd == "move":
         it = t.move(a.id, day(a.day), via="cli")
+    elif a.todo_cmd == "prio":
+        it = t.set_priority(a.id, not a.off, via="cli")
+    elif a.todo_cmd == "edit":
+        it = t.edit(a.id, via="cli", text=a.text, category=a.category, who=a.who, clear_who=a.no_who,
+                    due=date.fromisoformat(a.due) if a.due else None, clear_due=a.no_due)
     else:
         it = getattr(t, a.todo_cmd)(a.id, via="cli", **({"today": today} if a.todo_cmd in ("done", "drop") else {}))
     todo.save(path, t, read_rev=read_rev)
-    print(f"{it.id} {it.status} planned={it.planned_for} carried={it.carried} (rev {t.rev})")
+    print(f"{it.id} [{t.label(it)}] {it.status}{' ★' if it.starred else ''} due={it.due} planned={it.planned_for} (rev {t.rev})")
 
 
 def main(argv=None):
@@ -95,11 +110,25 @@ def main(argv=None):
     tl = tsp.add_parser("list", help="open items (all, or today's list)")
     tl.add_argument("--today", action="store_true")
     tl.add_argument("--date", help="YYYY-MM-DD (default: today)")
+    tsp.add_parser("categories", help="list category ids and whether they need a 'who'")
     ta = tsp.add_parser("add", help="add an item")
     ta.add_argument("text")
-    ta.add_argument("--section", required=True, help="section id, e.g. work.other")
+    ta.add_argument("--category", required=True, help="category id, e.g. work.client or personal.home (see: todo categories)")
+    ta.add_argument("--who", help="client / prospect / person (required for work.client)")
     ta.add_argument("--day", help="plan for YYYY-MM-DD, or 'today'")
     ta.add_argument("--due", help="YYYY-MM-DD")
+    ta.add_argument("--star", action="store_true", help="mark as your priority (★)")
+    tp = tsp.add_parser("prio", help="mark an item as your priority (★), or --off to clear it")
+    tp.add_argument("id")
+    tp.add_argument("--off", action="store_true")
+    te = tsp.add_parser("edit", help="change text, category, who or due date")
+    te.add_argument("id")
+    te.add_argument("--text")
+    te.add_argument("--category")
+    te.add_argument("--who")
+    te.add_argument("--no-who", action="store_true")
+    te.add_argument("--due", help="YYYY-MM-DD")
+    te.add_argument("--no-due", action="store_true")
     for name, hlp in (("done", "mark done"), ("drop", "drop (won't do)"), ("reopen", "reopen")):
         x = tsp.add_parser(name, help=hlp)
         x.add_argument("id")

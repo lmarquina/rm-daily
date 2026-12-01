@@ -99,7 +99,13 @@ def on_page(con, cfg: WorkspaceConfig, art: dict, page_revision_id: str, *, only
             elif box == "done" and st == "erased":
                 t.reopen(item_id, via="tablet", ref=op_ref)
                 out.append(f"todo: {item_id} reopened (tick erased)")
-            elif box == "today" and st == "checked":
+            elif box == "priority" and st == "checked":
+                t.set_priority(item_id, True, via="tablet", ref=op_ref)
+                out.append(f"todo: {item_id} ★ priority")
+            elif box == "priority" and st == "erased":
+                t.set_priority(item_id, False, via="tablet", ref=op_ref)
+                out.append(f"todo: {item_id} priority cleared (tick erased)")
+            elif box == "today" and st == "checked":  # sheets printed before the ★ box existed
                 t.move(item_id, day, via="tablet", ref=op_ref)
                 out.append(f"todo: {item_id} planned for {day}")
             elif box == "misread" and st == "checked":
@@ -171,22 +177,25 @@ def queue_write_ins(con, art: dict, page_revision_id: str, obs: list[dict]) -> l
     return out
 
 
+def _cat_lines(cats) -> str:
+    need = {"required": "who required", "optional": "who optional", "none": "no who"}
+    return "\n".join(f"- {c.id}: {c.label} ({need[c.who]})" for c in cats)
+
+
 def _llm_propose(cfg: WorkspaceConfig, area: todo.Area, lines: list[str], today: date) -> dict:
-    secs = "\n".join(f"- {s.id}: {s.label} ({s.kind})" for s in area.sections)
-    prompt = PROPOSE["prompt"].format(area_label=area.label, sections=secs, lines="\n".join(f"- {ln}" for ln in lines),
-                                      today=today.isoformat(), weekday=WEEKDAY[today.weekday()])
+    prompt = PROPOSE["prompt"].format(area_label=area.label, categories=_cat_lines(area.categories),
+                                      lines="\n".join(f"- {ln}" for ln in lines), today=today.isoformat(), weekday=WEEKDAY[today.weekday()])
     r = llm.run_claude(prompt, PROPOSE["schema"], model=cfg.model.compose_model, claude_bin=cfg.model.claude_bin,
                        workdir=cfg.state_dir / "llm-work", tools=[], max_turns=2, timeout=cfg.model.timeout_seconds)
     return r.data
 
 
 def _llm_annotate(cfg: WorkspaceConfig, t: todo.TodoFile, notes: list[dict], today: date, item_ids: list[str]) -> dict:
-    labels = {s.id: f"{a.label} / {s.label}" for a in t.areas for s in a.sections}
     items = [t.item(i) for i in item_ids if any(x.id == i for x in t.items)]
     prompt = ANNOTATE["prompt"].format(
         today=today.isoformat(), weekday=WEEKDAY[today.weekday()],
-        sections="\n".join(f"- {k}: {v}" for k, v in labels.items()),
-        items="\n".join(f"- {i.id} | {labels.get(i.section, i.section)} | {i.text} | {i.status} | {i.due or ''}" for i in items),
+        categories=_cat_lines(c for a in t.areas for c in a.categories),
+        items="\n".join(f"- {i.id} | {i.category} | {i.who or ''} | {i.text} | {i.status} | {i.due or ''}" for i in items),
         notes="\n".join(f"- [{n['where']}] {n['text']}" for n in notes))
     r = llm.run_claude(prompt, ANNOTATE["schema"], model=cfg.model.compose_model, claude_bin=cfg.model.claude_bin,
                        workdir=cfg.state_dir / "llm-work", tools=[], max_turns=2, timeout=cfg.model.timeout_seconds)
@@ -200,10 +209,21 @@ def _due(v) -> date | None:
         return None
 
 
+def _place(t: todo.TodoFile, category: str | None, who: str | None, area: str, fallback: tuple[str, str | None] | None = None):
+    """A valid (category, who) for a proposed item: the model's choice if it fits the rules, else the related item's
+    place, else the area's Other."""
+    cats = t.categories()
+    who = (who or "").strip() or None
+    c = cats.get(category or "")
+    if c is not None and c.id.startswith(area + ".") and not (c.who == "required" and not who):
+        return c.id, (None if c.who == "none" else who)
+    if fallback is not None:
+        return fallback
+    return t.other_category(area), who
+
+
 def _apply_annotations(t: todo.TodoFile, actions: list[dict], row: dict, day: date) -> list[str]:
     out = []
-    secs = t.section_ids()
-    other = {a.id: next((s.id for s in a.sections if s.kind == "other"), None) for a in t.areas}
     for k, a in enumerate(actions or []):
         kind, iid = a.get("kind"), a.get("item_id")
         ref = f"{row['page_revision_id']}:ann:{k}"
@@ -217,26 +237,25 @@ def _apply_annotations(t: todo.TodoFile, actions: list[dict], row: dict, day: da
             t.note(iid, a.get("text") or ev, via="tablet", ref=ref)
             out.append(f"todo: {iid} due {a['due']}")
         elif kind == "new_item" and (a.get("text") or "").strip():
-            sec = a.get("section_id") if a.get("section_id") in secs else (t.item(iid).section if known else None)
-            sec = sec or other.get("work") or next(iter(secs))
+            parent = t.item(iid) if known else None
+            area = parent.area if parent else ((a.get("category_id") or "work.").split(".")[0] or "work")
+            cat, who = _place(t, a.get("category_id"), a.get("who"), area, (parent.category, parent.who) if parent else None)
             h = hashlib.sha1(a["text"].strip().lower().encode()).hexdigest()[:10]
-            x = t.add(a["text"], sec, via="tablet", origin="tablet", needs_review=True, due=_due(a.get("due")), today=day,
+            x = t.add(a["text"], cat, who=who, via="tablet", origin="tablet", needs_review=True, due=_due(a.get("due")), today=day,
                       ref=f"{row['artifact_id']}:annotation:{h}")
-            if known:
+            if parent:
                 t.note(x.id, f"follow-up of {iid}", via="tablet", ref=f"{ref}:parent")
-            out.append(f"todo: proposed {x.id} from a note" + (f" (follow-up of {iid})" if known else ""))
+            out.append(f"todo: proposed {x.id} from a note" + (f" (follow-up of {iid})" if parent else ""))
     return out
 
 
-def _valid_items(data: dict, area: todo.Area) -> list[dict]:
-    ids = {s.id for s in area.sections}
-    other = next((s.id for s in area.sections if s.kind == "other"), area.sections[-1].id if area.sections else None)
+def _valid_items(data: dict, area: todo.Area, t: todo.TodoFile) -> list[dict]:
     out = []
     for it in (data or {}).get("items", []):
         text = (it.get("text") or "").strip()
         if text:
-            out.append({"text": text[:200], "section_id": it.get("section_id") if it.get("section_id") in ids else other,
-                        "due": it.get("due") if _due(it.get("due")) else None})
+            cat, who = _place(t, it.get("category_id") or it.get("section_id"), it.get("who"), area.id)
+            out.append({"text": text[:200], "category_id": cat, "who": who, "due": it.get("due") if _due(it.get("due")) else None})
     return out
 
 
@@ -257,14 +276,15 @@ def _add_proposed(t: todo.TodoFile, items: list[dict], row: dict, day: date) -> 
         n = _norm(it["text"])
         same = next((e for e in earlier if n and (_norm(e.text).startswith(n) or n.startswith(_norm(e.text)))), None)
         if same is not None:  # re-run under a newer prompt version: refine the item it made, don't add a twin
-            t.edit(same.id, via="tablet", ref=f"{row['page_revision_id']}:{row['prompt_version']}:edit", text=it["text"],
-                   due=_due(it.get("due")))
-            updated.append(same.id)
+            if not same.touched_by_user():  # Luis's own edits always win over a re-read
+                t.edit(same.id, via="tablet", ref=f"{row['page_revision_id']}:{row['prompt_version']}:edit", text=it["text"],
+                       due=_due(it.get("due")))
+                updated.append(same.id)
             continue
         # ref by content, so the same line in a later revision of the page is not added twice
         h = hashlib.sha1(it["text"].lower().encode()).hexdigest()[:10]
-        x = t.add(it["text"], it["section_id"], via="tablet", origin="tablet", needs_review=True, planned_for=day, today=day,
-                  due=_due(it.get("due")), ref=f"{row['artifact_id']}:{row['prompt_id']}:{h}")
+        x = t.add(it["text"], it["category_id"], who=it.get("who"), via="tablet", origin="tablet", needs_review=True, planned_for=day,
+                  today=day, due=_due(it.get("due")), ref=f"{row['artifact_id']}:{row['prompt_id']}:{h}")
         added.append(x.id)
     out = [f"todo: proposed {', '.join(added)} from {row['prompt_id']}"] if added else []
     return out + ([f"todo: refined {', '.join(updated)} from {row['prompt_id']}"] if updated else [])
@@ -301,7 +321,7 @@ def process_proposals(con, cfg: WorkspaceConfig, report: dict, *, force: bool = 
                 area = next((a for a in t0.areas if a.id == row["area_id"]), None)
                 if area is None:
                     continue
-                items = _valid_items(_llm_propose(cfg, area, lines, day), area)
+                items = _valid_items(_llm_propose(cfg, area, lines, day), area, t0)
                 output = {"items": items}
 
                 def fn(t, items=items, row=row, day=day):

@@ -46,7 +46,7 @@ briefing:
 # Reasoning steps: each prompt sits next to its output schema so it can move to a skill file later.
 reasoning:
   todo_propose:
-    version: "todo_propose-2"
+    version: "todo_propose-3"
     prompt: |
       Luis handwrote new to-do items on his reMarkable to-do sheet, under the heading "{area_label}".
       The lines below are transcriptions of his handwriting (one line = usually one item; [?] marks an unreadable word).
@@ -57,11 +57,13 @@ reasoning:
       - If he wrote a date or a day ("due Friday", "by 12/4", "Tue"), put it in due as YYYY-MM-DD (the next such day on or after today)
         and drop that phrase from text. Never invent a due date he did not write.
       - One item per line. Split a line only if it clearly holds two separate tasks joined by "and"/";". Skip a line that is empty or only [?].
-      - Pick section_id from the list below. If none fits, use the section whose kind is "other".
+      - Pick category_id from the list below. If none fits, use this area's "Other".
+      - who = the client, prospect, project or person the task is about, as he wrote it (e.g. a client or company name, a
+        family member). Required for categories marked "who required"; leave null for "no who"; otherwise only if obvious.
       - Do not invent items that are not in the lines.
 
-      Sections (id: label, kind):
-      {sections}
+      Categories (id: label, who rule):
+      {categories}
 
       Lines:
       {lines}
@@ -74,13 +76,14 @@ reasoning:
           maxItems: 12
           items:
             type: object
-            required: [text, section_id]
+            required: [text, category_id]
             properties:
               text: {type: string}
-              section_id: {type: string}
+              category_id: {type: string}
+              who: {type: ["string", "null"]}
               due: {type: ["string", "null"], description: "YYYY-MM-DD, only if he wrote a date or day"}
   todo_annotate:
-    version: "todo_annotate-2"
+    version: "todo_annotate-3"
     prompt: |
       Luis annotated his printed reMarkable to-do sheet by hand, beyond ticking boxes. Below are the printed items on this page
       and the handwritten notes found on it (with where each note sits and, if the reader saw it, which item it is next to).
@@ -91,7 +94,8 @@ reasoning:
       - set_due: he wrote a day or date for an existing item ("-> Friday", "Tue"). due = YYYY-MM-DD (next such day on or after today). item_id required.
         Also add a note with his words.
       - new_item: the note asks for a new task, often a follow-up of an item ("↳ book the room", "also: call Ana").
-        text = the task in his words; section_id from the list (default to the related item's section); item_id = the related item if any.
+        text = the task in his words; category_id and who from the lists (default to the related item's category and who);
+        item_id = the related item if any.
         due only if he wrote one.
       - ignore: stray marks, dots, scribbles, or anything you cannot read with confidence.
 
@@ -102,10 +106,10 @@ reasoning:
         and also a note on the item. Something he only needs to track still counts as a follow-up.
       - If you cannot tell, prefer a note.
 
-      Sections (id: label):
-      {sections}
+      Categories (id: label, who rule):
+      {categories}
 
-      Printed items on this page (id | section | text | status | due):
+      Printed items on this page (id | category | who | text | status | due):
       {items}
 
       Handwritten notes:
@@ -124,6 +128,7 @@ reasoning:
               kind: {type: string, enum: [note, set_due, new_item, ignore]}
               item_id: {type: ["string", "null"]}
               text: {type: ["string", "null"]}
-              section_id: {type: ["string", "null"]}
+              category_id: {type: ["string", "null"]}
+              who: {type: ["string", "null"]}
               due: {type: ["string", "null"]}
               evidence: {type: string, description: "the handwritten note this action comes from, verbatim"}

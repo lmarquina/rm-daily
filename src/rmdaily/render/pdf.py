@@ -410,7 +410,7 @@ class Renderer:
         if it.note:
             c.setFillColor(s.muted)
             c.setFont("IBMPlexSerif-Italic", s.body_size - 2.5)
-            note = it.note if it.note.startswith(("→", "->", "↳")) else f"→ {it.note}"
+            note = it.note if it.note.startswith(("→", "↳", "follow-up")) else f"→ {it.note}"
             while pdfmetrics.stringWidth(note, "IBMPlexSerif-Italic", s.body_size - 2.5) > tw and len(note) > 8:
                 note = note[:-2] + "…"
             c.drawString(tx, lay.H - (y + s.body_size - 4), note)

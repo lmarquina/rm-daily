@@ -51,7 +51,7 @@ def atomic_write(path: Path, text: str) -> None:
 
 THREAD_PART = {"briefing": "Morning", "morning": "Morning", "todo": "Morning", "evening": "Night"}  # other document types fall under "Day"
 THREAD_NAME = {"briefing": "Briefing", "morning": "Morning workbook", "todo": "To-do sheet", "evening": "Evening workbook"}
-TODO_BOX = {"done": "done", "today": "pulled into today", "misread": "marked misread"}
+TODO_BOX = {"done": "done", "priority": "marked priority", "today": "pulled into today", "misread": "marked misread"}
 
 
 def _thread_todo_sheet(con, a: dict, obs: dict) -> list[str]:

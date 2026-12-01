@@ -1,5 +1,4 @@
 {
-  "schema_version": 1,
   "rev": 1,
   "updated_at": "2026-11-30T09:00:00-07:00",
   "seeded_from": {
@@ -12,71 +11,92 @@
     "done",
     "dropped"
   ],
+  "next_id": 11,
+  "schema_version": 2,
   "areas": [
     {
       "id": "work",
       "label": "Work",
-      "sections": [
+      "categories": [
         {
-          "id": "work.client.alpha",
+          "id": "work.client",
+          "label": "Client",
           "kind": "client",
-          "label": "Client Alpha"
+          "who": "required"
         },
         {
-          "id": "work.client.beta",
-          "kind": "client",
-          "label": "Client Beta"
+          "id": "work.pipeline",
+          "label": "Pipeline",
+          "kind": "pipeline",
+          "who": "optional"
         },
         {
-          "id": "work.other",
-          "kind": "other",
-          "label": "Other"
+          "id": "work.internal",
+          "label": "Internal",
+          "kind": "internal",
+          "who": "optional"
         },
         {
           "id": "work.admin",
+          "label": "Admin",
           "kind": "admin",
-          "label": "Administrative"
+          "who": "none"
+        },
+        {
+          "id": "work.other",
+          "label": "Other",
+          "kind": "other",
+          "who": "optional"
         }
       ]
     },
     {
       "id": "personal",
       "label": "Personal",
-      "sections": [
+      "categories": [
         {
           "id": "personal.development",
-          "kind": "section",
-          "label": "Personal development"
+          "label": "Development",
+          "kind": "development",
+          "who": "optional"
         },
         {
           "id": "personal.relationships",
-          "kind": "section",
-          "label": "Relationships"
+          "label": "Relationships",
+          "kind": "relationships",
+          "who": "optional"
         },
         {
           "id": "personal.family",
-          "kind": "section",
-          "label": "Family"
+          "label": "Family",
+          "kind": "family",
+          "who": "optional"
         },
         {
-          "id": "personal.gym",
-          "kind": "section",
-          "label": "Gym"
+          "id": "personal.health",
+          "label": "Health",
+          "kind": "health",
+          "who": "none"
+        },
+        {
+          "id": "personal.home",
+          "label": "Home & errands",
+          "kind": "home",
+          "who": "none"
         },
         {
           "id": "personal.other",
-          "kind": "section",
-          "label": "Other"
+          "label": "Other",
+          "kind": "other",
+          "who": "optional"
         }
       ]
     }
   ],
-  "next_id": 11,
   "items": [
     {
       "id": "td-001",
       "text": "Draft the workshop agenda",
-      "section": "work.client.alpha",
       "status": "open",
       "due": "2026-12-02",
       "planned_for": null,
@@ -91,12 +111,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "work.client",
+      "who": "Client Alpha",
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-002",
       "text": "Review the pricing sheet",
-      "section": "work.client.alpha",
       "status": "open",
       "due": null,
       "planned_for": null,
@@ -111,12 +134,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "work.client",
+      "who": "Client Alpha",
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-003",
       "text": "Send the kickoff notes",
-      "section": "work.client.beta",
       "status": "open",
       "due": "2026-12-01",
       "planned_for": null,
@@ -131,12 +157,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "work.client",
+      "who": "Client Beta",
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-004",
       "text": "Update the team wiki",
-      "section": "work.other",
       "status": "done",
       "due": null,
       "planned_for": null,
@@ -156,12 +185,15 @@
           "event": "done",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "work.other",
+      "who": null,
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-005",
       "text": "File the expense report",
-      "section": "work.admin",
       "status": "open",
       "due": "2026-12-04",
       "planned_for": null,
@@ -176,12 +208,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "work.admin",
+      "who": null,
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-006",
       "text": "Read two chapters",
-      "section": "personal.development",
       "status": "open",
       "due": null,
       "planned_for": null,
@@ -196,12 +231,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "personal.development",
+      "who": null,
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-007",
       "text": "Call an old friend",
-      "section": "personal.relationships",
       "status": "open",
       "due": null,
       "planned_for": null,
@@ -216,12 +254,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "personal.relationships",
+      "who": null,
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-008",
       "text": "Plan the weekend visit",
-      "section": "personal.family",
       "status": "open",
       "due": null,
       "planned_for": null,
@@ -236,12 +277,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "personal.family",
+      "who": null,
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-009",
       "text": "Leg day",
-      "section": "personal.gym",
       "status": "open",
       "due": null,
       "planned_for": null,
@@ -256,12 +300,15 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "personal.health",
+      "who": null,
+      "priority": null,
+      "inferred": null
     },
     {
       "id": "td-010",
       "text": "Fix the bike tyre",
-      "section": "personal.other",
       "status": "open",
       "due": null,
       "planned_for": null,
@@ -276,7 +323,11 @@
           "event": "seeded",
           "via": "fixture"
         }
-      ]
+      ],
+      "category": "personal.other",
+      "who": null,
+      "priority": null,
+      "inferred": null
     }
   ]
 }
