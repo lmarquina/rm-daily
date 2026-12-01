@@ -41,7 +41,7 @@ def tcfg(cfg):
 def proposer(monkeypatch):
     calls = []
 
-    def fake(cfg, area, lines):
+    def fake(cfg, area, lines, today=None):
         calls.append((area.id, list(lines)))
         if getattr(fake, "fail", False):
             raise RuntimeError("model unavailable")
@@ -221,3 +221,92 @@ def test_thread_shows_sheet_marks_and_additions_only(tcfg, cloud, extractor, pro
     assert "Draft the workshop agenda — pulled into today" in sheet
     assert "**Added (personal):** Water the plants" in sheet
     assert "Send the kickoff notes" not in sheet  # unmarked rows are not listed
+
+
+@pytest.fixture
+def annotator(monkeypatch):
+    calls = []
+
+    def fake(cfg, t, notes, today, item_ids):
+        calls.append([n["text"] for n in notes])
+        acts = []
+        for n in notes:
+            if "asked" in n["text"]:
+                acts.append({"kind": "note", "item_id": "td-001", "text": "asked Jo", "evidence": n["text"]})
+            elif "Friday" in n["text"]:
+                acts.append({"kind": "set_due", "item_id": "td-003", "due": "2026-12-04", "text": "Friday", "evidence": n["text"]})
+            elif "book" in n["text"]:
+                acts.append({"kind": "new_item", "item_id": "td-002", "text": "Book the room", "section_id": None, "evidence": n["text"]})
+        return {"actions": acts}
+
+    monkeypatch.setattr(todo_ingest, "_llm_annotate", fake)
+    fake.calls = calls
+    return fake
+
+
+NOTES = [{"where": "right of td-001", "transcription": "-> asked Jo", "is_drawing": False},
+         {"where": "right of td-003", "transcription": "-> Friday", "is_drawing": False},
+         {"where": "under td-002", "transcription": "↳ book the room", "is_drawing": False},
+         {"where": "stray", "transcription": ".", "is_drawing": False},
+         {"where": "margin", "transcription": "", "is_drawing": True}]
+
+
+def test_annotations_become_notes_due_dates_and_follow_ups(tcfg, cloud, extractor, annotator):
+    a, doc = publish_sheet(tcfg, cloud)
+    rm = cloud.write(doc["id"], 1, F.write_text("x", 60, 300))["rm"]
+    extractor.expect(rm, {"__extra_ink__": NOTES})
+    ingest(tcfg, "test", force=True)
+    assert annotator.calls == [["-> asked Jo", "-> Friday", "↳ book the room"]]  # dot and drawing never reach the model
+    t = load(tcfg)
+    assert t.item("td-001").latest_note() == "asked Jo"
+    assert t.item("td-003").due == date(2026, 12, 4) and t.item("td-003").latest_note() == "Friday"
+    new = [i for i in t.items if i.origin == "tablet"]
+    assert [(i.text, i.section, i.needs_review, i.latest_note()) for i in new] == [("Book the room", "work.client.alpha", True, "follow-up of td-002")]
+    rev = t.rev
+    ingest(tcfg, "test", force=True)
+    assert load(tcfg).rev == rev and len(annotator.calls) == 1  # cached, nothing re-applied
+
+
+def test_new_prompt_version_backfills_without_duplicates(tcfg, cloud, extractor, annotator, monkeypatch):
+    a, doc = publish_sheet(tcfg, cloud)
+    rm = cloud.write(doc["id"], 1, F.write_text("x", 60, 300))["rm"]
+    extractor.expect(rm, {"__extra_ink__": NOTES})
+    ingest(tcfg, "test", force=True)
+    monkeypatch.setattr(todo_ingest, "ANNOTATE_VERSION", "todo_annotate-test2")
+    ingest(tcfg, "test", force=True)  # no new ink: back-fill queues the page again under the new version
+    assert len(annotator.calls) == 2
+    assert len([i for i in load(tcfg).items if i.origin == "tablet"]) == 1
+
+
+def test_write_in_due_date_and_rerun_refines_instead_of_duplicating(tcfg, cloud, extractor, monkeypatch):
+    seen = []
+
+    def v1(cfg, area, lines, today=None):
+        seen.append("v1")
+        return {"items": [{"text": "Quarterly deck: due Friday", "section_id": "work.other"}]}
+
+    def v2(cfg, area, lines, today=None):
+        seen.append("v2")
+        return {"items": [{"text": "Quarterly deck", "section_id": "work.other", "due": "2026-12-04"}]}
+
+    monkeypatch.setattr(todo_ingest, "_llm_propose", v1)
+    a, doc = publish_sheet(tcfg, cloud)
+    rm = cloud.write(doc["id"], 1, F.write_text("x", 60, 500))["rm"]
+    extractor.expect(rm, {"todo.new.work": {"state": "answered", "transcription": "Quarterly deck: due Friday"}})
+    ingest(tcfg, "test", force=True)
+    monkeypatch.setattr(todo_ingest, "_llm_propose", v2)
+    monkeypatch.setattr(todo_ingest, "PROMPT_VERSION", "todo_propose-test2")
+    ingest(tcfg, "test", force=True)
+    new = [i for i in load(tcfg).items if i.origin == "tablet"]
+    assert seen == ["v1", "v2"] and [(i.text, i.due) for i in new] == [("Quarterly deck", date(2026, 12, 4))]
+
+
+def test_note_prints_under_the_item_on_the_next_sheet(tcfg, cloud):
+    p = todo.path_for(tcfg.project_root)
+    t = todo.load(p)
+    t.note("td-002", "asked Jo", via="test")
+    todo.save(p, t)
+    a, _ = publish_sheet(tcfg, cloud)
+    spec = json.loads(open_db(tcfg).execute("SELECT content_json FROM artifact WHERE id=?", (a["artifact_id"],)).fetchone()[0])
+    it = next(i for b in spec["blocks"] if b["kind"] == "todo" for i in b["items"] if i["todo_id"] == "td-002")
+    assert it["note"] == "asked Jo"
