@@ -51,6 +51,14 @@ def _todo_cmd(a, cfg):
             print(f"{i.id}  [{t.label(i)}]  {i.text}" + "".join(f"  · {x}" for x in extra if x))
         print(f"-- {len(items)} item(s), rev {t.rev}")
         return
+    if a.todo_cmd == "conflicts":
+        from .compose import conflict_text
+
+        cs = t.open_conflicts() if not a.all else t.conflicts
+        for c in cs:
+            print(f"{c.id}  [{c.status}{' → ' + c.resolution if c.resolution else ''}]  {conflict_text(t, c)}")
+        print(f"-- {len(cs)} conflict(s), rev {t.rev}")
+        return
     if a.todo_cmd == "categories":
         for ar in t.areas:
             for c in ar.categories:
@@ -64,6 +72,11 @@ def _todo_cmd(a, cfg):
             t.set_priority(it.id, True, via="cli")
     elif a.todo_cmd == "move":
         it = t.move(a.id, day(a.day), via="cli")
+    elif a.todo_cmd == "resolve":
+        c = t.resolve_conflict(a.id, a.keep, via="cli", today=today)
+        todo.save(path, t, read_rev=read_rev)
+        print(f"{c.id} resolved: kept {c.resolution} (rev {t.rev})")
+        return
     elif a.todo_cmd == "prio":
         it = t.set_priority(a.id, not a.off, via="cli")
     elif a.todo_cmd == "edit":
@@ -111,6 +124,11 @@ def main(argv=None):
     tl.add_argument("--today", action="store_true")
     tl.add_argument("--date", help="YYYY-MM-DD (default: today)")
     tsp.add_parser("categories", help="list category ids and whether they need a 'who'")
+    tc = tsp.add_parser("conflicts", help="paper vs chat/voice disagreements waiting for your call")
+    tc.add_argument("--all", action="store_true", help="include resolved ones")
+    tr = tsp.add_parser("resolve", help="settle a conflict: keep what paper says, or keep the current value")
+    tr.add_argument("id")
+    tr.add_argument("--keep", required=True, choices=["paper", "current"])
     ta = tsp.add_parser("add", help="add an item")
     ta.add_argument("text")
     ta.add_argument("--category", required=True, help="category id, e.g. work.client or personal.home (see: todo categories)")

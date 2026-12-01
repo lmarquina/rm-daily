@@ -383,7 +383,7 @@ def plan_briefing(ctx: Context, flags: dict, writer: str) -> tuple[list[Block], 
     if mods.get("priorities", True) and todo_top:
         blocks.append(Block(kind="checklist", module="priorities", title="Priorities", priority=1,
                             reason="top of today's to-do list (deterministic); ticks here mark the item done",
-                            items=[Item(text=i.text, meta=f"todo.{i.id}.done", origin="user_stated",
+                            items=[Item(text=i.text, meta=f"todo.{i.id}.done", origin="user_stated", base=_base(i),
                                         evidence=[Evidence(kind="rule", ref=f"todo:{i.id}", note="to-do list")]) for i in todo_top]))
     elif mods.get("priorities", True) and pri and todo_top is None:
         items = [Item(text=p["text"], meta=f"task.{k + 1}", evidence=evs(p["evidence_ids"]),
@@ -453,6 +453,32 @@ def _todo_note(it, today: date) -> str:
     return f"carried {it.carried}×" if it.carried else ""
 
 
+def _human(field: str, v: str | None) -> str:
+    if field == "priority":
+        return "priority" if v == "on" else "not priority"
+    if field == "due":
+        return f"due {date.fromisoformat(v):%a %b %-d}" if v else "no due date"
+    return {"open": "open", "done": "done", "dropped": "dropped"}.get(v or "", v or "—")
+
+
+def conflict_text(t, c) -> str:
+    """One line per conflict: the item, then what paper says vs what it is now and who changed it."""
+    who = {"chat": "chat/voice", "cli": "the Mac", "claude-reclassify": "Claude"}.get(c.current_via, c.current_via or "another change")
+    if c.field == "duplicate":
+        return f"New on paper “{c.paper}” looks like “{c.current}” ({who}). Paper = add it anyway · now = skip it"
+    try:
+        name = t.item(c.item_id).text
+    except KeyError:
+        name = c.item_id or ""
+    name = name[:70] + ("…" if len(name) > 70 else "")
+    return f"{name} — paper: {_human(c.field, c.paper)} · now: {_human(c.field, c.current)} (by {who})"
+
+
+def _base(it) -> dict:
+    """What the sheet shows for an item: the merge base when ink on it comes back."""
+    return {f: it.value(f) for f in ("status", "due", "priority")}
+
+
 def _shown_note(t, it) -> str:
     """The latest note as printed: arrows normalised, and 'follow-up of td-012' shown with the parent's words."""
     n = it.latest_note()
@@ -502,13 +528,20 @@ def plan_todo(ctx: Context) -> tuple[list[Block], dict]:
             its = groups[key]
             b = Block(kind="todo", module=module, title=prefix + t.label(its[0]), priority=priority,
                       reason=f"open items in {its[0].category}" + (f" / {its[0].who}" if its[0].who else ""),
-                      items=[Item(text=i.text, todo_id=i.id, boxes=boxes_for(i), meta=_todo_note(i, today), note=_shown_note(t, i)) for i in its])
+                      items=[Item(text=i.text, todo_id=i.id, boxes=boxes_for(i), meta=_todo_note(i, today), note=_shown_note(t, i),
+                                  base=_base(i)) for i in its])
             out.append(b)
         if out and first_extra:
             for k, v in first_extra.items():
                 setattr(out[0], k, v)
         return out
 
+    calls = t.open_conflicts()
+    if calls:
+        blocks.append(Block(kind="todo", module="todo.conflicts", title="Needs your call", priority=1, labels=["paper", "now"],
+                            reason="paper and another channel (chat, voice, CLI) disagree; nothing changed until you pick",
+                            items=[Item(text=conflict_text(t, c), todo_id=c.id, boxes=["paper", "current"]) for c in calls]))
+        notes["conflict_ids"] = [c.id for c in calls]
     day_boxes = lambda i: ["done"] + (["misread"] if i.origin == "tablet" and i.needs_review else [])  # noqa: E731
     blocks += grouped([i for i in today_items if i.starred], day_boxes, "todo.today", 1, prefix="Priority · ")  # your picks first
     blocks += grouped([i for i in today_items if not i.starred], day_boxes, "todo.today", 1)
