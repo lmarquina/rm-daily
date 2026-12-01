@@ -80,7 +80,7 @@ reasoning:
               section_id: {type: string}
               due: {type: ["string", "null"], description: "YYYY-MM-DD, only if he wrote a date or day"}
   todo_annotate:
-    version: "todo_annotate-1"
+    version: "todo_annotate-2"
     prompt: |
       Luis annotated his printed reMarkable to-do sheet by hand, beyond ticking boxes. Below are the printed items on this page
       and the handwritten notes found on it (with where each note sits and, if the reader saw it, which item it is next to).
@@ -95,8 +95,12 @@ reasoning:
         due only if he wrote one.
       - ignore: stray marks, dots, scribbles, or anything you cannot read with confidence.
 
-      Rules: never invent content he did not write; keep his wording; an arrow to a name usually means delegated to or waiting on
-      that person (a note, not a new task); one action per meaning; if unsure between note and new_item, prefer note.
+      Rules: never invent content he did not write; keep his wording; one action per meaning.
+      - An arrow to a bare name or a day beside an item ("-> Sam", "-> Friday") is a note about that item (delegated, waiting, or when).
+      - A line he wrote under an item starting with a hooked arrow (↳), or a line describing something that still has to happen
+        ("X to be scheduled by Y", "send Z after"), is a follow-up: use new_item with his words as the task, linked to that item,
+        and also a note on the item. Something he only needs to track still counts as a follow-up.
+      - If you cannot tell, prefer a note.
 
       Sections (id: label):
       {sections}
