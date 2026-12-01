@@ -66,6 +66,9 @@ class Item(BaseModel):
     def applied(self, event: str, ref: str | None) -> bool:
         return ref is not None and any(e.ref == ref and e.event == event for e in self.history)
 
+    def latest_note(self) -> str:
+        return next((e.detail or "" for e in reversed(self.history) if e.event == "noted"), "")
+
 
 class TodoFile(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -168,6 +171,15 @@ class TodoFile(BaseModel):
             changes.append("due")
         if changes:
             self._event(it, "edited", via, ref, at, ",".join(changes))
+        return it
+
+    def note(self, item_id: str, text: str, *, via: str, ref: str | None = None, at: datetime | None = None) -> Item:
+        """Attach a short status note (e.g. a handwritten '-> asked Dana'); the latest note prints under the item."""
+        it = self.item(item_id)
+        text = " ".join((text or "").split())
+        if it.applied("noted", ref) or not text or it.latest_note() == text:
+            return it
+        self._event(it, "noted", via, ref, at, text[:200])
         return it
 
     def carry_over(self, today: date, *, via: str = "app", at: datetime | None = None) -> list[Item]:

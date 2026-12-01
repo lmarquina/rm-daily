@@ -25,6 +25,7 @@ class Item(BaseModel):
     # todo blocks: the to-do item id and which boxes to print, in order (e.g. ["done", "misread"] or ["today", "done"])
     todo_id: str = ""
     boxes: list[str] = Field(default_factory=list)
+    note: str = ""  # latest handwritten status note, printed small under the item
 
 
 class Block(BaseModel):

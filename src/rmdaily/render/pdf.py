@@ -118,7 +118,7 @@ class Layout:
             h = head
             for it in b.items:
                 n = len(self.wrap(it.text, s.body, s.body_size, w - TODO_INDENT * len([x for x in it.boxes if x != "misread"]) - _todo_reserve(it)))
-                h += n * s.leading + 6
+                h += n * s.leading + 6 + (s.leading - 3 if it.note else 0)
             return h + 6
         if b.kind in ("list", "schedule", "checklist"):
             h = head
@@ -407,6 +407,14 @@ class Renderer:
             c.setFillColor(s.muted)
             c.setFont(s.body, s.body_size - 2.5)
             c.drawRightString(lay.x1 - (58 if "misread" in it.boxes else 0), lay.H - (y0 + s.body_size), it.meta[:16])
+        if it.note:
+            c.setFillColor(s.muted)
+            c.setFont("IBMPlexSerif-Italic", s.body_size - 2.5)
+            note = it.note if it.note.startswith(("→", "->", "↳")) else f"→ {it.note}"
+            while pdfmetrics.stringWidth(note, "IBMPlexSerif-Italic", s.body_size - 2.5) > tw and len(note) > 8:
+                note = note[:-2] + "…"
+            c.drawString(tx, lay.H - (y + s.body_size - 4), note)
+            y += s.leading - 3
         return y + 6
 
     def _item(self, c, b, it, ii, y, ctx) -> float:
