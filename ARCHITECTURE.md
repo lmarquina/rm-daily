@@ -41,6 +41,7 @@ Each is a function the app calls through `llm.run_claude` with a JSON schema; no
 | Briefing text | `compose.plan_briefing` | cited evidence pool (sources, carried handwriting) | at-a-glance, priorities, AI work, open decisions, each with evidence ids and origin |
 | Page extraction | `ingest._llm_extract` | annotated + pristine page images, field manifest, prior answers | field states/values, drawings, interpretation |
 | `todo_propose` | `todo_ingest._llm_propose` (prompt + schema in `templates/prompts.yaml`) | transcribed write-in lines + the area's section list | `[{text, section_id}]`; cached per (page revision, prompt id, prompt version) in `todo_proposal` |
+| `todo_annotate` | `todo_ingest._llm_annotate` (prompt + schema in `templates/prompts.yaml`) | handwritten notes on a to-do page (where + text) + the sheet's items | actions: note / set_due / new_item / ignore; same `todo_proposal` cache under prompt id `annotations`; back-filled when the prompt version changes |
 | `day_summary` (planned, M5) | — | effective observations + to-do events for a date | `{summary, carried, wins}` |
 
 ## How the daily pilot uses it
