@@ -7,6 +7,11 @@ that was not read clearly stays in review and changes nothing until it is correc
 Write-in lines (todo.new.work|personal) go through the todo_propose reasoning step. Calls are queued in the
 todo_proposal table keyed by (page revision, prompt id, prompt version): a rerun is a cache hit, a failed call
 retries with the same backoff page extraction uses, and the tick operations never wait for it.
+
+Other handwriting on a to-do page (a margin note beside an item, an arrow to a name, a follow-up under an item) goes
+through the todo_annotate step, queued the same way under prompt id "annotations": notes are attached to items,
+dates become due dates, and follow-ups become new items that need review. Pages already extracted are back-filled
+on the next ingest whenever a prompt version is new, so improving a prompt reprocesses recent sheets once.
 """
 from __future__ import annotations
 
@@ -22,8 +27,12 @@ from .config import REPO_ROOT, WorkspaceConfig
 
 REASONING = yaml.safe_load((REPO_ROOT / "templates" / "prompts.yaml").read_text())["reasoning"]
 PROPOSE = REASONING["todo_propose"]
+ANNOTATE = REASONING["todo_annotate"]
 PROMPT_VERSION = PROPOSE["version"]
+ANNOTATE_VERSION = ANNOTATE["version"]
 WRITE_IN_AREA = {"todo.new.work": "work", "todo.new.personal": "personal"}
+ANNOTATIONS = "annotations"  # todo_proposal.prompt_id for the todo_annotate step
+WEEKDAY = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 def _now() -> datetime:
@@ -102,7 +111,49 @@ def on_page(con, cfg: WorkspaceConfig, art: dict, page_revision_id: str, *, only
     log += _mutate(cfg, apply)
     if ref is None:
         log += queue_write_ins(con, art, page_revision_id, [o for o in obs if o["prompt_id"] in WRITE_IN_AREA])
+        log += queue_annotations(con, art, page_revision_id)
     return log
+
+
+def _page_notes(con, page_revision_id: str) -> list[dict]:
+    """Handwriting outside the boxes and write-in lines, from the latest extraction of this page revision."""
+    r = con.execute("SELECT extra_ink_json FROM page_interpretation WHERE page_revision_id=? ORDER BY created_at DESC LIMIT 1",
+                    (page_revision_id,)).fetchone()
+    try:
+        ink = json.loads(r["extra_ink_json"]) if r and isinstance(r["extra_ink_json"], str) else ((r and r["extra_ink_json"]) or [])
+    except ValueError:
+        ink = []
+    out = []
+    for x in ink or []:
+        text = (x.get("transcription") or "").strip()
+        if x.get("is_drawing") or len(text.strip(".,;:-_~ ")) < 2:
+            continue  # drawings are kept as images elsewhere; dots and stray marks are not notes
+        out.append({"where": (x.get("where") or "")[:240], "text": text[:300]})
+    return out
+
+
+def queue_annotations(con, art: dict, page_revision_id: str) -> list[str]:
+    notes = _page_notes(con, page_revision_id)
+    if not notes:
+        return []
+    cur = con.execute("INSERT OR IGNORE INTO todo_proposal (page_revision_id, prompt_id, prompt_version, artifact_id, area_id, lines_json, planned_for,"
+                      " status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (page_revision_id, ANNOTATIONS, ANNOTATE_VERSION, art["id"], "all", json.dumps(notes), art["local_date"], "pending", db.now_utc()))
+    return [f"todo: {len(notes)} annotation(s) queued"] if cur.rowcount else []
+
+
+def backfill(con, cfg: WorkspaceConfig, days: int = 3) -> list[str]:
+    """Queue write-ins and annotations for recently extracted to-do pages that have no row for the current prompt versions."""
+    since = (datetime.now(cfg.tz()).date() - timedelta(days=days)).isoformat()
+    out = []
+    for pr in con.execute(
+            "SELECT pr.id, pr.artifact_id FROM page_revision pr JOIN artifact a ON a.id=pr.artifact_id "
+            "WHERE a.workspace_id=? AND a.type='todo' AND a.local_date>=? AND pr.state='extracted'", (cfg.workspace_id, since)).fetchall():
+        art = dict(con.execute("SELECT * FROM artifact WHERE id=?", (pr["artifact_id"],)).fetchone())
+        obs = [o for o in store.effective_observations(con, cfg.workspace_id, "todo", art["local_date"])
+               if o["page_revision_id"] == pr["id"] and o["prompt_id"] in WRITE_IN_AREA]
+        out += queue_write_ins(con, art, pr["id"], obs) + queue_annotations(con, art, pr["id"])
+    return out
 
 
 def queue_write_ins(con, art: dict, page_revision_id: str, obs: list[dict]) -> list[str]:
@@ -111,20 +162,70 @@ def queue_write_ins(con, art: dict, page_revision_id: str, obs: list[dict]) -> l
         lines = _lines(o.get("transcription") or "")
         if o["state"] != "answered" or not lines:
             continue
-        con.execute("INSERT OR IGNORE INTO todo_proposal (page_revision_id, prompt_id, prompt_version, artifact_id, area_id, lines_json, planned_for,"
-                    " status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (page_revision_id, o["prompt_id"], PROMPT_VERSION, art["id"], WRITE_IN_AREA[o["prompt_id"]], json.dumps(lines),
-                     art["local_date"], "pending", db.now_utc()))
-        out.append(f"todo: {len(lines)} write-in line(s) queued from {o['prompt_id']}")
+        cur = con.execute("INSERT OR IGNORE INTO todo_proposal (page_revision_id, prompt_id, prompt_version, artifact_id, area_id, lines_json, planned_for,"
+                          " status, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (page_revision_id, o["prompt_id"], PROMPT_VERSION, art["id"], WRITE_IN_AREA[o["prompt_id"]], json.dumps(lines),
+                           art["local_date"], "pending", db.now_utc()))
+        if cur.rowcount:
+            out.append(f"todo: {len(lines)} write-in line(s) queued from {o['prompt_id']}")
     return out
 
 
-def _llm_propose(cfg: WorkspaceConfig, area: todo.Area, lines: list[str]) -> dict:
+def _llm_propose(cfg: WorkspaceConfig, area: todo.Area, lines: list[str], today: date) -> dict:
     secs = "\n".join(f"- {s.id}: {s.label} ({s.kind})" for s in area.sections)
-    prompt = PROPOSE["prompt"].format(area_label=area.label, sections=secs, lines="\n".join(f"- {ln}" for ln in lines))
+    prompt = PROPOSE["prompt"].format(area_label=area.label, sections=secs, lines="\n".join(f"- {ln}" for ln in lines),
+                                      today=today.isoformat(), weekday=WEEKDAY[today.weekday()])
     r = llm.run_claude(prompt, PROPOSE["schema"], model=cfg.model.compose_model, claude_bin=cfg.model.claude_bin,
                        workdir=cfg.state_dir / "llm-work", tools=[], max_turns=2, timeout=cfg.model.timeout_seconds)
     return r.data
+
+
+def _llm_annotate(cfg: WorkspaceConfig, t: todo.TodoFile, notes: list[dict], today: date, item_ids: list[str]) -> dict:
+    labels = {s.id: f"{a.label} / {s.label}" for a in t.areas for s in a.sections}
+    items = [t.item(i) for i in item_ids if any(x.id == i for x in t.items)]
+    prompt = ANNOTATE["prompt"].format(
+        today=today.isoformat(), weekday=WEEKDAY[today.weekday()],
+        sections="\n".join(f"- {k}: {v}" for k, v in labels.items()),
+        items="\n".join(f"- {i.id} | {labels.get(i.section, i.section)} | {i.text} | {i.status} | {i.due or ''}" for i in items),
+        notes="\n".join(f"- [{n['where']}] {n['text']}" for n in notes))
+    r = llm.run_claude(prompt, ANNOTATE["schema"], model=cfg.model.compose_model, claude_bin=cfg.model.claude_bin,
+                       workdir=cfg.state_dir / "llm-work", tools=[], max_turns=2, timeout=cfg.model.timeout_seconds)
+    return r.data
+
+
+def _due(v) -> date | None:
+    try:
+        return date.fromisoformat(v) if v else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _apply_annotations(t: todo.TodoFile, actions: list[dict], row: dict, day: date) -> list[str]:
+    out = []
+    secs = t.section_ids()
+    other = {a.id: next((s.id for s in a.sections if s.kind == "other"), None) for a in t.areas}
+    for k, a in enumerate(actions or []):
+        kind, iid = a.get("kind"), a.get("item_id")
+        ref = f"{row['page_revision_id']}:ann:{k}"
+        known = iid in {x.id for x in t.items}
+        ev = (a.get("evidence") or "").strip()
+        if kind == "note" and known and (a.get("text") or ev):
+            t.note(iid, a.get("text") or ev, via="tablet", ref=ref)
+            out.append(f"todo: {iid} note '{(a.get('text') or ev)[:60]}'")
+        elif kind == "set_due" and known and _due(a.get("due")):
+            t.edit(iid, via="tablet", ref=ref, due=_due(a.get("due")))
+            t.note(iid, a.get("text") or ev, via="tablet", ref=ref)
+            out.append(f"todo: {iid} due {a['due']}")
+        elif kind == "new_item" and (a.get("text") or "").strip():
+            sec = a.get("section_id") if a.get("section_id") in secs else (t.item(iid).section if known else None)
+            sec = sec or other.get("work") or next(iter(secs))
+            h = hashlib.sha1(a["text"].strip().lower().encode()).hexdigest()[:10]
+            x = t.add(a["text"], sec, via="tablet", origin="tablet", needs_review=True, due=_due(a.get("due")), today=day,
+                      ref=f"{row['artifact_id']}:annotation:{h}")
+            if known:
+                t.note(x.id, f"follow-up of {iid}", via="tablet", ref=f"{ref}:parent")
+            out.append(f"todo: proposed {x.id} from a note" + (f" (follow-up of {iid})" if known else ""))
+    return out
 
 
 def _valid_items(data: dict, area: todo.Area) -> list[dict]:
@@ -134,46 +235,84 @@ def _valid_items(data: dict, area: todo.Area) -> list[dict]:
     for it in (data or {}).get("items", []):
         text = (it.get("text") or "").strip()
         if text:
-            out.append({"text": text[:200], "section_id": it.get("section_id") if it.get("section_id") in ids else other})
+            out.append({"text": text[:200], "section_id": it.get("section_id") if it.get("section_id") in ids else other,
+                        "due": it.get("due") if _due(it.get("due")) else None})
     return out
 
 
+def _norm(text: str) -> str:
+    return " ".join("".join(ch for ch in text.lower() if ch.isalnum() or ch.isspace()).split())
+
+
+def _earlier_items(t: todo.TodoFile, row: dict) -> list[todo.Item]:
+    """Items an earlier prompt version already created from this sheet's same write-in field."""
+    pre = f"{row['artifact_id']}:{row['prompt_id']}:"
+    return [i for i in t.items if any(e.event == "added" and (e.ref or "").startswith(pre) for e in i.history)]
+
+
+def _add_proposed(t: todo.TodoFile, items: list[dict], row: dict, day: date) -> list[str]:
+    added, updated = [], []
+    earlier = _earlier_items(t, row)
+    for it in items:
+        n = _norm(it["text"])
+        same = next((e for e in earlier if n and (_norm(e.text).startswith(n) or n.startswith(_norm(e.text)))), None)
+        if same is not None:  # re-run under a newer prompt version: refine the item it made, don't add a twin
+            t.edit(same.id, via="tablet", ref=f"{row['page_revision_id']}:{row['prompt_version']}:edit", text=it["text"],
+                   due=_due(it.get("due")))
+            updated.append(same.id)
+            continue
+        # ref by content, so the same line in a later revision of the page is not added twice
+        h = hashlib.sha1(it["text"].lower().encode()).hexdigest()[:10]
+        x = t.add(it["text"], it["section_id"], via="tablet", origin="tablet", needs_review=True, planned_for=day, today=day,
+                  due=_due(it.get("due")), ref=f"{row['artifact_id']}:{row['prompt_id']}:{h}")
+        added.append(x.id)
+    out = [f"todo: proposed {', '.join(added)} from {row['prompt_id']}"] if added else []
+    return out + ([f"todo: refined {', '.join(updated)} from {row['prompt_id']}"] if updated else [])
+
+
 def process_proposals(con, cfg: WorkspaceConfig, report: dict, *, force: bool = False) -> None:
-    """Run due todo_propose calls and add their items (origin tablet, needs_review, planned for the sheet's day)."""
+    """Run due reasoning calls for to-do pages: todo_propose for write-ins, todo_annotate for notes."""
     if not cfg.todo.enabled:
         return
     path = todo.path_for(cfg.project_root)
     if not path.exists():
         return
-    rows = [dict(r) for r in con.execute("SELECT * FROM todo_proposal WHERE status IN ('pending','failed')")]
+    queued = backfill(con, cfg)
+    if queued:
+        report.setdefault("todo", []).extend(queued)
+    rows = [dict(r) for r in con.execute("SELECT * FROM todo_proposal WHERE status IN ('pending','failed') ORDER BY created_at")]
     for row in rows:
         if row["status"] == "failed" and row["next_attempt_at"] and datetime.fromisoformat(row["next_attempt_at"]) > _now() and not force:
             continue
-        area = next((a for a in todo.load(path).areas if a.id == row["area_id"]), None)
-        if area is None:
-            continue
+        day = date.fromisoformat(row["planned_for"])
         lines = json.loads(row["lines_json"])
+        t0 = todo.load(path)
+        step = "todo_annotate" if row["prompt_id"] == ANNOTATIONS else "todo_propose"
         try:
-            items = _valid_items(_llm_propose(cfg, area, lines), area)
+            if row["prompt_id"] == ANNOTATIONS:
+                ids = [r[0].split(".")[1] for r in con.execute(
+                    "SELECT DISTINCT prompt_id FROM field WHERE artifact_id=? AND prompt_id LIKE 'todo.td-%'", (row["artifact_id"],))]
+                actions = _llm_annotate(cfg, t0, lines, day, ids).get("actions", [])
+                output = {"actions": actions}
+
+                def fn(t, actions=actions, row=row, day=day):
+                    return _apply_annotations(t, actions, row, day)
+            else:
+                area = next((a for a in t0.areas if a.id == row["area_id"]), None)
+                if area is None:
+                    continue
+                items = _valid_items(_llm_propose(cfg, area, lines, day), area)
+                output = {"items": items}
+
+                def fn(t, items=items, row=row, day=day):
+                    return _add_proposed(t, items, row, day)
         except Exception as e:  # noqa: BLE001  the ticks already applied; this step retries on its own
             n = (row["attempts"] or 0) + 1
             nxt = _now() + timedelta(minutes=min(240, 2 ** n))
             con.execute("UPDATE todo_proposal SET status='failed', attempts=?, error=?, next_attempt_at=? WHERE page_revision_id=? AND prompt_id=? AND prompt_version=?",
                         (n, str(e)[:500], nxt.isoformat(), row["page_revision_id"], row["prompt_id"], row["prompt_version"]))
-            report.setdefault("errors", []).append(f"todo_propose {row['prompt_id']}: {type(e).__name__} (retry after {nxt:%H:%M}Z)")
+            report.setdefault("errors", []).append(f"{step} {row['prompt_id']}: {type(e).__name__} (retry after {nxt:%H:%M}Z)")
             continue
-        day = date.fromisoformat(row["planned_for"])
-
-        def add(t: todo.TodoFile, items=items, row=row, day=day) -> list[str]:
-            added = []
-            for it in items:
-                # ref by line content, so the same line in a later revision of the page is not added twice
-                h = hashlib.sha1(it["text"].lower().encode()).hexdigest()[:10]
-                x = t.add(it["text"], it["section_id"], via="tablet", origin="tablet", needs_review=True, planned_for=day, today=day,
-                          ref=f"{row['artifact_id']}:{row['prompt_id']}:{h}")
-                added.append(x.id)
-            return [f"todo: proposed {', '.join(added) or 'nothing'} from {row['prompt_id']}"]
-
-        report.setdefault("todo", []).extend(_mutate(cfg, add))
+        report.setdefault("todo", []).extend(_mutate(cfg, fn))
         con.execute("UPDATE todo_proposal SET status='done', output_json=?, done_at=?, error=NULL WHERE page_revision_id=? AND prompt_id=? AND prompt_version=?",
-                    (json.dumps({"items": items}), db.now_utc(), row["page_revision_id"], row["prompt_id"], row["prompt_version"]))
+                    (json.dumps(output), db.now_utc(), row["page_revision_id"], row["prompt_id"], row["prompt_version"]))
