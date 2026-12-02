@@ -39,6 +39,7 @@ class FakeCloud:
         self.docs: dict[str, dict] = {}
         self.fail_upload = False
         self.uploads = 0
+        self.moves = []
 
     def _touch(self, d):
         d["modified"] = datetime.now(timezone.utc).isoformat() + f"#{uuid.uuid4().hex[:6]}"
@@ -59,6 +60,12 @@ class FakeCloud:
         self.docs[did] = d
         self.uploads += 1
         return remarkable.Entry(did, name, "DocumentType", folder, d["modified"], {})
+
+    def move(self, doc_path, dest_folder):
+        folder, name = doc_path.strip("/").rsplit("/", 1)
+        d = next(x for x in self.docs.values() if x["folder"] == folder and x["name"] == name)
+        d["folder"] = dest_folder.strip("/")
+        self.moves.append((name, d["folder"]))
 
     def ls(self, path, with_ids=True):
         f = path.strip("/")
@@ -90,6 +97,7 @@ def cloud(monkeypatch):
     monkeypatch.setattr(remarkable, "upload", c.upload)
     monkeypatch.setattr(remarkable, "ls", c.ls)
     monkeypatch.setattr(remarkable, "download", c.download)
+    monkeypatch.setattr(remarkable, "move", c.move)
     return c
 
 

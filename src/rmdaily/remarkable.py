@@ -212,6 +212,12 @@ def upload(pdf: Path, folder: str, visible_name: str) -> Entry:
     return after[visible_name]
 
 
+def move(doc_path: str, dest_folder: str) -> None:
+    """Move a document to another folder (metadata only: its pages and ink travel with it)."""
+    ensure_folder(dest_folder)
+    _run(["mv", doc_path, "/" + dest_folder.strip("/")])
+
+
 def download(doc_path: str, dest_dir: Path) -> Path:
     """`rmapi get` → raw archive (.rmdoc/.zip) with .content/.metadata/.pdf/<page>.rm. Returns archive path."""
     dest_dir.mkdir(parents=True, exist_ok=True)

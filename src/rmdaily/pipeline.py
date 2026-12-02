@@ -123,6 +123,26 @@ def generate(cfg: WorkspaceConfig, profile: str, types: list[str], local_date: d
     return report
 
 
+def todo_archive_folder(cfg: WorkspaceConfig) -> str:
+    return (cfg.todo.archive_folder or f"{cfg.remarkable_folder.split('/')[0]}/Archive").strip("/")
+
+
+def archive_older_todo(con, cfg: WorkspaceConfig, keep_id: str, log: list) -> None:
+    """One to-do sheet in view: move every other published to-do sheet into the archive folder. Moving keeps the
+    document and its ink, and ingestion keeps polling it there, so late ink is still read. Failures only log."""
+    dest = todo_archive_folder(cfg)
+    rows = [dict(r) for r in con.execute(
+        "SELECT * FROM artifact WHERE workspace_id=? AND type='todo' AND id<>? AND rm_doc_id IS NOT NULL AND state IN ('published','superseded') "
+        "AND rm_folder<>?", (cfg.workspace_id, keep_id, dest))]
+    for a in rows:
+        try:
+            remarkable.move(f"/{a['rm_folder']}/{a['rm_visible_name']}", dest)
+            db.update(con, "artifact", "id", a["id"], {"rm_folder": dest})
+            log.append(f"todo: moved older sheet '{a['rm_visible_name']}' to /{dest}")
+        except remarkable.RemarkableError as ex:
+            log.append(f"todo: could not archive '{a['rm_visible_name']}' ({str(ex)[:120]}); will retry with the next sheet")
+
+
 def _carry_todo(cfg: WorkspaceConfig, local_date: date, log: list) -> None:
     """At the day's first generation, move open items planned for earlier days to today (idempotent per day)."""
     from . import todo
@@ -199,6 +219,8 @@ def _publish(con, cfg, art, log) -> dict:
         e = remarkable.upload(Path(art["pdf_path"]), art["rm_folder"], art["rm_visible_name"])
         db.update(con, "artifact", "id", art["id"], {"state": "published", "rm_doc_id": e.id, "published_at": db.now_utc()})
         log.append(f"{art['type']}: uploaded → /{art['rm_folder']}/{art['rm_visible_name']} id={e.id} (cloud accepted; device presence unconfirmed)")
+        if art["type"] == "todo":
+            archive_older_todo(con, cfg, art["id"], log)
     except remarkable.RemarkableError as ex:
         log.append(f"{art['type']}: publish failed, will retry without regenerating: {ex}")
     return dict(con.execute("SELECT * FROM artifact WHERE id=?", (art["id"],)).fetchone())
