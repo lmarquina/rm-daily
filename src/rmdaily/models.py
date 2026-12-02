@@ -36,6 +36,9 @@ class Block(BaseModel):
     priority: int = 1  # 1 = core (never dropped), 2 = useful, 3 = optional
     reason: str = ""  # why this module was included (recorded in manifest)
     page_break_before: bool = False  # start this block on a new page
+    columns: int = 1  # todo blocks: 1 or 2 columns of rows
+    compact: bool = False  # todo blocks: smaller type, tighter rows, smaller boxes
+    bookmark: str = ""  # PDF outline entry (the tablet's table of contents) pointing at this block
     evidence: list[Evidence] = Field(default_factory=list)
     # paragraph / status
     text: str = ""
