@@ -166,6 +166,7 @@ def test_misread_box_drops_and_flags(tcfg, cloud, extractor, proposer):
 
 
 def test_long_list_stays_within_three_pages(tcfg, cloud):
+    tcfg.todo.max_pages = 3  # optional cap; off by default
     p = todo.path_for(tcfg.project_root)
     t = todo.load(p)
     for k in range(80):
@@ -530,3 +531,26 @@ def test_briefing_and_workbooks_are_not_archived(tcfg, cloud):
     publish_sheet(tcfg, cloud)
     generate(tcfg, "test", ["todo"], D, at(D, 12), regenerate=True)
     assert not any("Briefing" in n for n, _ in cloud.moves)
+
+
+
+@pytest.mark.parametrize("layout", ["full", "compact", "by_date"])
+def test_every_open_item_prints_by_default_in_every_layout(tcfg, cloud, layout):
+    tcfg.todo.layout = layout
+    p = todo.path_for(tcfg.project_root)
+    t = todo.load(p)
+    for k in range(60):
+        t.add(f"Chore number {k}", "personal.home", via="test", today=D, due=D + timedelta(days=k % 20) if k % 3 else None)
+    todo.save(p, t)
+    a, _ = publish_sheet(tcfg, cloud)
+    man = json.loads(Path(a["pdf"]).with_suffix(".manifest.json").read_text())
+    printed = {f["prompt_id"].split(".")[1] for pg in man["pages"] for f in pg["fields"] if f["prompt_id"].startswith("todo.td-")}
+    assert printed == {i.id for i in load(tcfg).items if i.status == "open"}  # nothing hidden
+    spec = json.loads(open_db(tcfg).execute("SELECT content_json FROM artifact WHERE id=?", (a["artifact_id"],)).fetchone()[0])
+    assert not any(b["module"] == "todo.more" for b in spec["blocks"])
+    if layout != "full":
+        idx = next(b for b in spec["blocks"] if b["module"] == "todo.index")
+        assert idx["items"] and all(it["meta"].startswith("p") and "?" not in it["meta"] for it in idx["items"])
+    import pypdfium2 as pdfium
+
+    assert len(list(pdfium.PdfDocument(a["pdf"]).get_toc())) > 0  # bookmarks for the tablet's table of contents

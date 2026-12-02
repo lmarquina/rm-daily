@@ -545,8 +545,15 @@ def plan_todo(ctx: Context) -> tuple[list[Block], dict]:
     day_boxes = lambda i: ["done"] + (["misread"] if i.origin == "tablet" and i.needs_review else [])  # noqa: E731
     blocks += grouped([i for i in today_items if i.starred], day_boxes, "todo.today", 1, prefix="Priority · ")  # your picks first
     blocks += grouped([i for i in today_items if not i.starred], day_boxes, "todo.today", 1)
-    back = grouped(rest, lambda i: ["priority", "done"], "todo.backlog", 3, {"page_break_before": True, "labels": ["priority", "done"]})
+    mode = ctx.cfg.todo.layout
+    if mode == "full":
+        back = grouped(rest, lambda i: ["priority", "done"], "todo.backlog", 3, {"page_break_before": True, "labels": ["priority", "done"]})
+        for b in back:
+            b.bookmark = b.title
+    else:
+        back = backlog_blocks(t, rest, today, mode)
     blocks += back
+    notes["layout"] = mode
     new = [Block(kind="prompt", module="todo.new", prompt_id=pid, input_type="lines3", title=title, priority=1, reason="write-in lines for new items",
                  page_break_before=not back and k == 0)
            for k, (pid, title) in enumerate((("todo.new.work", "New — work"), ("todo.new.personal", "New — personal")))]
@@ -554,7 +561,121 @@ def plan_todo(ctx: Context) -> tuple[list[Block], dict]:
     return blocks, notes
 
 
-def fit_todo(spec: DocSpec, direction: str, notes: dict) -> DocSpec:
+DATE_BUCKETS = ("Overdue", "This week", "Next week", "Later", "No date")
+
+
+def _bucket(it, today: date) -> str:
+    if it.due is None:
+        return "No date"
+    if it.due < today:
+        return "Overdue"
+    end_week = today + timedelta(days=6 - today.weekday())
+    if it.due <= end_week:
+        return "This week"
+    return "Next week" if it.due <= end_week + timedelta(days=7) else "Later"
+
+
+def _short_place(t, it) -> str:
+    """'Acme', 'Pipeline · Prospect X', 'Home & errands' — the heading without repeating the area."""
+    c = t.categories().get(it.category)
+    if c is not None and c.kind == "client" and it.who:
+        return it.who
+    return " · ".join(x for x in ((c.label if c else it.category), it.who) if x)
+
+
+def _chunks(block: Block, rows: int) -> list[Block]:
+    """Long sections continue across pages: split into blocks of at most `rows` items ('… cont.' on later parts)."""
+    if len(block.items) <= rows:
+        return [block]
+    out = []
+    for k in range(0, len(block.items), rows):
+        b = block.model_copy(deep=True)
+        b.items = block.items[k:k + rows]
+        if k:
+            b.title, b.bookmark, b.labels, b.page_break_before = f"{block.title} · cont.", "", [], False
+        out.append(b)
+    return out
+
+
+def backlog_blocks(t, rest, today: date, mode: str) -> list[Block]:
+    """Page 2 onward for the compact layouts. compact: two columns per category with short headings.
+    by_date: one compact column per due-date group (the undated group split by place), each item tagged with its place."""
+    out: list[Block] = []
+    order = t.category_order()
+    area_rank = {a.id: k for k, a in enumerate(t.areas)}
+
+    def row(i, meta):
+        return Item(text=i.text, todo_id=i.id, boxes=["priority", "done"], meta=meta, note=_shown_note(t, i), base=_base(i))
+
+    if mode == "compact":
+        groups: dict = {}
+        for i in rest:
+            groups.setdefault((area_rank.get(i.area, 9), order.get(i.category, 99), (i.who or "").lower()), []).append(i)
+        area_seen = set()
+        for key in sorted(groups):
+            its = groups[key]
+            area = next((a.label for a in t.areas if a.id == its[0].area), its[0].area)
+            title = _short_place(t, its[0])
+            b = Block(kind="todo", module="todo.backlog", title=(f"{area.upper()} — " if key[0] not in area_seen else "") + title,
+                      priority=3, columns=2, compact=True, bookmark=f"{area} · {title}", reason=f"open items in {its[0].category}",
+                      items=[row(i, _todo_note(i, today)) for i in its])
+            out += _chunks(b, 24)
+            area_seen.add(key[0])
+    else:  # by_date
+        groups = {}
+        for i in rest:
+            groups.setdefault(_bucket(i, today), []).append(i)
+        for name in DATE_BUCKETS:
+            its = groups.get(name, [])
+            if not its:
+                continue
+            if name != "No date":
+                its = sorted(its, key=lambda i: (i.due, area_rank.get(i.area, 9), order.get(i.category, 99), (i.who or "").lower(), i.id))
+                b = Block(kind="todo", module="todo.backlog", title=f"{name} · {len(its)}", priority=3, compact=True, bookmark=name,
+                          reason=f"open items due: {name.lower()}", items=[row(i, _short_place(t, i) + f" · {i.due:%a %-d}") for i in its])
+                out += _chunks(b, 14)
+                continue
+            places: dict = {}
+            for i in its:
+                places.setdefault((area_rank.get(i.area, 9), order.get(i.category, 99), (i.who or "").lower()), []).append(i)
+            for n, key in enumerate(sorted(places)):
+                sub = places[key]
+                label = _short_place(t, sub[0])
+                b = Block(kind="todo", module="todo.backlog", title=(f"No date · {len(its)} — " if n == 0 else "") + label, priority=3, compact=True,
+                          bookmark=("No date · " if n == 0 else "") + label, reason="open items with no due date", items=[row(i, "") for i in sub])
+                out += _chunks(b, 14)
+    if out:
+        out[0].labels = ["prio", "done"]
+        out.insert(0, Block(kind="schedule", module="todo.index", title="In this list", priority=1, reason="index of the sections below",
+                            page_break_before=False))
+    return out
+
+
+def fill_index(spec: DocSpec, direction: str) -> DocSpec:
+    """Two passes: lay the sheet out once to learn each section's page, then fill the index (one line per section)."""
+    from .render.pdf import STYLES, Layout, _fonts, paginate
+
+    idx = next((b for b in spec.blocks if b.module == "todo.index"), None)
+    if idx is None:
+        return spec
+    secs = [b for b in spec.blocks if b.module == "todo.backlog" and b.bookmark]
+    counts = {}
+    cur = None
+    for b in spec.blocks:
+        if b.module == "todo.backlog":
+            cur = b if b.bookmark else cur
+            if cur is not None:
+                counts[id(cur)] = counts.get(id(cur), 0) + len(b.items)
+    idx.items = [Item(text=f"{b.bookmark} · {counts.get(id(b), len(b.items))}", meta="p00") for b in secs]
+    _fonts()
+    pages, _ = paginate(Layout(spec, STYLES[direction]), spec.blocks, 99)
+    where = {id(b): n + 1 for n, pg in enumerate(pages) for b in pg}
+    for it, b in zip(idx.items, secs):
+        it.meta = f"p{where.get(id(b), '?')}"
+    return spec
+
+
+def fit_todo(spec: DocSpec, direction: str, notes: dict, max_pages: int | None = TODO_PAGE_LIMIT) -> DocSpec:
     """Keep the sheet within TODO_PAGE_LIMIT pages by dropping the lowest-priority backlog items, with an 'N more' note."""
     from .render.pdf import STYLES, Layout, _fonts, paginate
 
@@ -562,9 +683,9 @@ def fit_todo(spec: DocSpec, direction: str, notes: dict) -> DocSpec:
     lay = Layout(spec, STYLES[direction])
     backlog = list(notes.get("backlog_ids", []))
     hidden: list[str] = []
-    while True:
+    while max_pages is not None:
         pages, _ = paginate(lay, spec.blocks, 99)
-        if len(pages) <= TODO_PAGE_LIMIT or not backlog:
+        if len(pages) <= max_pages or not backlog:
             break
         victim = backlog.pop()  # least urgent: no due date, least carried, last section
         hidden.append(victim)
@@ -617,7 +738,7 @@ def compose(ctx: Context, artifact_id: str, revision: int, profile: str) -> tupl
         sub.append(f"{profile.upper()} PROFILE")
     page_limit = ctx.cfg.artifacts[t].page_limit
     if t == "todo":
-        page_limit = TODO_PAGE_LIMIT
+        page_limit = ctx.cfg.todo.max_pages or 99
     elif t != "briefing" and (flags.get("travel") or flags.get("heavy")):
         page_limit = 1
     spec = DocSpec(workspace_id=ctx.cfg.workspace_id, artifact_type=t, artifact_id=artifact_id, local_date=d.isoformat(),
@@ -625,7 +746,8 @@ def compose(ctx: Context, artifact_id: str, revision: int, profile: str) -> tupl
                    as_of=ctx.as_of.isoformat(timespec="minutes"), page_limit=page_limit, profile=profile, blocks=blocks,
                    composer=f"rules+{writer}:{ctx.cfg.model.compose_model}" if t == "briefing" else "rules")
     if t == "todo":
-        spec = fit_todo(spec, ctx.cfg.layout.direction, notes)
+        spec = fit_todo(spec, ctx.cfg.layout.direction, notes, ctx.cfg.todo.max_pages)
+        spec = fill_index(spec, ctx.cfg.layout.direction)
     lh = pick_letterhead(ctx, flags) if t != "todo" else None  # the list gets the room
     if lh:
         spec.letterhead = lh
