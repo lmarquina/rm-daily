@@ -77,9 +77,20 @@ STYLES = {
 TODO_INDENT = 20  # width of each box column in a to-do row
 
 
-def _todo_reserve(it) -> float:
-    """Right-hand space kept free in a to-do row: the misread box and the due/carried note."""
-    return (58 if "misread" in it.boxes else 0) + (64 if it.meta else 0)
+def _todo_reserve(it, size: float = 12.0) -> float:
+    """Right-hand space kept free in a to-do row: the misread box and the due/carried/category note."""
+    meta = pdfmetrics.stringWidth(it.meta[:28], "IBMPlexSerif-Regular", size - 2.5) + 8 if it.meta else 0
+    return (58 if "misread" in it.boxes else 0) + max(meta, 64 if it.meta else 0)
+
+
+def _todo_metrics(b, s) -> tuple[float, float, float, float, float]:
+    """(font size, leading, box size, box column width, row gap) for a to-do block."""
+    if b.compact:
+        return s.body_size - 2, s.leading - 5, 9.0, 17.0, 3.5
+    return s.body_size, s.leading, 11.0, float(TODO_INDENT), 6.0
+
+
+TODO_GUTTER = 16  # space between the two columns of a two-column to-do block
 
 INPUT_HEIGHTS = {"rating5": 0, "check": 0, "choice": 26, "line": 34, "lines3": 3 * 27 + 8, "box_s": 86,
                  "box_m": 150, "sketch": 150, "ifthen": 2 * 30 + 6, "split2": 104}
@@ -115,11 +126,8 @@ class Layout:
             size = s.body_size if b.kind == "paragraph" else s.body_size - 1.5
             return head + len(self.wrap(b.text, s.body, size, w)) * (s.leading if b.kind == "paragraph" else s.leading - 2) + 8
         if b.kind == "todo":
-            h = head
-            for it in b.items:
-                n = len(self.wrap(it.text, s.body, s.body_size, w - TODO_INDENT * len([x for x in it.boxes if x != "misread"]) - _todo_reserve(it)))
-                h += n * s.leading + 6 + (s.leading - 3 if it.note else 0)
-            return h + 6
+            cols = self.todo_columns(b)
+            return head + max((sum(h for _, h in col) for col in cols), default=0) + 6
         if b.kind in ("list", "schedule", "checklist"):
             h = head
             for it in b.items:
@@ -136,6 +144,26 @@ class Layout:
         if b.kind == "prompt":
             return self.prompt_h(b)
         raise ValueError(b.kind)
+
+    def todo_row_h(self, b: Block, it, width: float) -> float:
+        s = self.s
+        size, lead, _, ind, gap = _todo_metrics(b, s)
+        left = len([x for x in it.boxes if x != "misread"])
+        n = len(self.wrap(it.text, s.body, size, width - ind * left - _todo_reserve(it, size)))
+        return n * lead + gap + ((lead - 1 if b.compact else lead - 3) if it.note else 0)
+
+    def todo_columns(self, b: Block) -> list[list[tuple[object, float]]]:
+        """Rows split into columns: in order, the left column filled to about half the total height."""
+        width = self.width if b.columns <= 1 else (self.width - TODO_GUTTER) / 2
+        rows = [(it, self.todo_row_h(b, it, width)) for it in b.items]
+        if b.columns <= 1:
+            return [rows]
+        total, acc, k = sum(h for _, h in rows), 0.0, 0
+        while k < len(rows) and acc + rows[k][1] / 2 <= total / 2:
+            acc += rows[k][1]
+            k += 1
+        k = max(1, k) if len(rows) > 1 else len(rows)
+        return [rows[:k], rows[k:]]
 
     def prompt_text_width(self, b: Block) -> float:
         if b.input_type in ("rating5", "check"):
@@ -205,6 +233,7 @@ class Renderer:
         self.spec, self.s = spec, STYLES[direction]
         self.direction = direction
         self.lay = Layout(spec, self.s)
+        self._bookmarks: list[str] = []
 
     def render(self, out_pdf: Path) -> dict:
         lay, s, spec = self.lay, self.s, self.spec
@@ -328,6 +357,11 @@ class Renderer:
 
     def _block(self, c, b: Block, y: float, ctx: PageCtx, extra: float) -> float:
         lay, s = self.lay, self.s
+        if b.bookmark:  # an entry in the tablet's table of contents
+            key = f"bm{len(self._bookmarks)}"
+            self._bookmarks.append(key)
+            c.bookmarkPage(key)
+            c.addOutlineEntry(b.bookmark, key, level=0)
         if b.kind == "prompt":
             return self._prompt(c, b, y, ctx, extra)
         if b.title:
@@ -342,14 +376,22 @@ class Renderer:
                 y += lead
             return y + 8
         if b.kind == "todo":
-            if b.labels:  # column captions above the box column, e.g. "today  done"
-                c.setFillColor(s.muted)
-                c.setFont("IBMPlexSans-Regular", 6.2)
-                for k, lab in enumerate(b.labels):
-                    c.drawCentredString(lay.x0 + 5.5 + k * TODO_INDENT, lay.H - (y - 2), lab)
-            for it in b.items:
-                y = self._todo_item(c, b, it, y, ctx)
-            return y + 6
+            size, lead, box, ind, gap = _todo_metrics(b, s)
+            cols = lay.todo_columns(b)
+            cw = lay.width if len(cols) == 1 else (lay.width - TODO_GUTTER) / 2
+            y_end = y
+            for ci, col in enumerate(cols):
+                x0 = lay.x0 + ci * (cw + TODO_GUTTER)
+                if b.labels and col:  # captions above the box column, e.g. "priority  done"
+                    c.setFillColor(s.muted)
+                    c.setFont("IBMPlexSans-Regular", 6.2 if not b.compact else 5.6)
+                    for k, lab in enumerate(b.labels):
+                        c.drawCentredString(x0 + box / 2 + k * ind, lay.H - (y - 2), lab)
+                yy = y
+                for it, _h in col:
+                    yy = self._todo_item(c, b, it, yy, ctx, x0, cw)
+                y_end = max(y_end, yy)
+            return y_end + 6
         if b.kind in ("list", "schedule", "checklist"):
             for ii, it in enumerate(b.items):
                 y = self._item(c, b, it, ii, y, ctx)
@@ -376,21 +418,26 @@ class Renderer:
             return y + h
         raise ValueError(b.kind)
 
-    def _todo_item(self, c, b, it, y, ctx) -> float:
+    def _todo_item(self, c, b, it, y, ctx, x0=None, width=None) -> float:
         """One to-do row: a box per action on the left (prompt id todo.<id>.<box>), an optional small misread box on the right."""
         lay, s = self.lay, self.s
+        size, lead, box, ind, gap = _todo_metrics(b, s)
+        x0 = lay.x0 if x0 is None else x0
+        width = lay.width if width is None else width
+        x1 = x0 + width
         left = [x for x in it.boxes if x != "misread"]
         c.setStrokeColor(s.ink)
-        c.setLineWidth(0.9)
-        for k, box in enumerate(left):
-            bx = (lay.x0 + k * TODO_INDENT, y + 1.5, lay.x0 + k * TODO_INDENT + 11, y + 12.5)
-            c.rect(bx[0], lay.H - bx[3], 11, 11, stroke=1, fill=0)
-            self._register(ctx, f"todo.{it.todo_id}.{box}", "check", f"{box}: {it.text}", bx, b)
-        tw = lay.width - TODO_INDENT * len(left) - _todo_reserve(it)
+        c.setLineWidth(0.9 if not b.compact else 0.8)
+        top = (lead - box) / 2 - 1.5
+        for k, bxn in enumerate(left):
+            bx = (x0 + k * ind, y + top, x0 + k * ind + box, y + top + box)
+            c.rect(bx[0], lay.H - bx[3], box, box, stroke=1, fill=0)
+            self._register(ctx, f"todo.{it.todo_id}.{bxn}", "check", f"{bxn}: {it.text}", bx, b)
+        tw = width - ind * len(left) - _todo_reserve(it, size)
         y0 = y
-        tx = lay.x0 + TODO_INDENT * len(left)
+        tx = x0 + ind * len(left)
         if "misread" in it.boxes:
-            bx = (lay.x1 - 9, y + 2.5, lay.x1, y + 11.5)
+            bx = (x1 - 9, y + 2.5, x1, y + 11.5)
             c.setStrokeColor(s.muted)
             c.setLineWidth(0.6)
             c.rect(bx[0], lay.H - bx[3], 9, 9, stroke=1, fill=0)
@@ -398,24 +445,24 @@ class Renderer:
             c.setFont("IBMPlexSans-Regular", 6.2)
             c.drawRightString(bx[0] - 3, lay.H - (y + 9.5), "misread?")
             self._register(ctx, f"todo.{it.todo_id}.misread", "check", f"misread: {it.text}", bx, b)
-        for ln in lay.wrap(it.text, s.body, s.body_size, tw):
+        for ln in lay.wrap(it.text, s.body, size, tw):
             c.setFillColor(s.ink)
-            c.setFont(s.body, s.body_size)
-            c.drawString(tx, lay.H - (y + s.body_size), ln)
-            y += s.leading
+            c.setFont(s.body, size)
+            c.drawString(tx, lay.H - (y + size), ln)
+            y += lead
         if it.meta:
             c.setFillColor(s.muted)
-            c.setFont(s.body, s.body_size - 2.5)
-            c.drawRightString(lay.x1 - (58 if "misread" in it.boxes else 0), lay.H - (y0 + s.body_size), it.meta[:16])
+            c.setFont(s.body, size - 2.5)
+            c.drawRightString(x1 - (58 if "misread" in it.boxes else 0), lay.H - (y0 + size), it.meta[:28])
         if it.note:
             c.setFillColor(s.muted)
-            c.setFont("IBMPlexSerif-Italic", s.body_size - 2.5)
+            c.setFont("IBMPlexSerif-Italic", size - 2.5)
             note = it.note if it.note.startswith(("→", "↳", "follow-up")) else f"→ {it.note}"
-            while pdfmetrics.stringWidth(note, "IBMPlexSerif-Italic", s.body_size - 2.5) > tw and len(note) > 8:
+            while pdfmetrics.stringWidth(note, "IBMPlexSerif-Italic", size - 2.5) > tw and len(note) > 8:
                 note = note[:-2] + "…"
-            c.drawString(tx, lay.H - (y + s.body_size - 4), note)
-            y += s.leading - 3
-        return y + 6
+            c.drawString(tx, lay.H - (y + size - (1 if b.compact else 4)), note)
+            y += lead - 1 if b.compact else lead - 3
+        return y + gap
 
     def _item(self, c, b, it, ii, y, ctx) -> float:
         lay, s = self.lay, self.s
