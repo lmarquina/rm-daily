@@ -510,3 +510,23 @@ def test_same_line_read_twice_from_one_sheet_is_not_a_conflict(tcfg, cloud, extr
                                                    "__extra_ink__": [{"where": "margin", "transcription": "4. Snd th invce", "is_drawing": False}]})
     t = load(tcfg)
     assert [i.text for i in t.items if i.origin == "tablet"] == ["Send the invoice"] and not t.conflicts
+
+
+def test_only_one_todo_sheet_stays_in_view_and_archived_ink_is_still_read(tcfg, cloud, extractor):
+    a1, doc1 = publish_sheet(tcfg, cloud)
+    a2 = generate(tcfg, "test", ["todo"], D, at(D, 12), regenerate=True)["artifacts"][0]
+    nxt = D + timedelta(days=1)
+    a3 = generate(tcfg, "test", ["todo"], nxt, at(nxt, 6, 40))["artifacts"][0]
+    live = [d["name"] for d in cloud.docs.values() if "To-do" in d["name"] and not d["folder"].endswith("Archive")]
+    assert live == [f"{nxt.isoformat()} To-do"]  # one to-do list in view
+    assert {n for n, _ in cloud.moves} == {f"{D.isoformat()} To-do", f"{D.isoformat()} To-do r2"}
+    # a tick written on the first (now archived) sheet is still read and applied
+    tick_on_paper(tcfg, cloud, extractor, doc1, 0, {"todo.td-002.done": {"state": "checked", "value": True}})
+    assert load(tcfg).item("td-002").status == "done"
+
+
+def test_briefing_and_workbooks_are_not_archived(tcfg, cloud):
+    generate(tcfg, "test", ["briefing"], D, at(D, 6, 40))
+    publish_sheet(tcfg, cloud)
+    generate(tcfg, "test", ["todo"], D, at(D, 12), regenerate=True)
+    assert not any("Briefing" in n for n, _ in cloud.moves)

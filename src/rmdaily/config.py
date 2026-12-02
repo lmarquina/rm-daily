@@ -57,6 +57,9 @@ class LayoutConfig(BaseModel):
 class TodoConfig(BaseModel):
     """The to-do list lives at <project_root>/todo/todo.json (see todo.py)."""
     enabled: bool = False
+    # keep exactly one to-do sheet in view: older ones move here (with their ink) when a new one is published.
+    # None = "<top tablet folder>/Archive", e.g. Daily/Archive
+    archive_folder: str | None = None
     max_today: int = Field(14, ge=1, le=40)
     checkin_at: time = time(15, 0)
 
