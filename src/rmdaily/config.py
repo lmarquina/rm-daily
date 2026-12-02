@@ -60,6 +60,9 @@ class TodoConfig(BaseModel):
     # keep exactly one to-do sheet in view: older ones move here (with their ink) when a new one is published.
     # None = "<top tablet folder>/Archive", e.g. Daily/Archive
     archive_folder: str | None = None
+    # page 2 onward: full = roomy, by category; compact = two columns by category + index; by_date = due-date groups + index
+    layout: Literal["full", "compact", "by_date"] = "full"
+    max_pages: int | None = None  # None = print every open item (no "N more not shown")
     max_today: int = Field(14, ge=1, le=40)
     checkin_at: time = time(15, 0)
 
