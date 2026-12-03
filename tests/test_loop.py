@@ -132,7 +132,7 @@ def test_source_outage_degrades_gracefully(cfg, cloud, monkeypatch):
     assert r["artifacts"][0]["state"] == "published"
     spec = json.loads(open_db(cfg).execute("SELECT content_json FROM artifact").fetchone()[0])
     cov = next(b for b in spec["blocks"] if b["module"] == "coverage")["text"]
-    assert "Gmail error" in cov and "Calendar skipped" in cov
+    assert "Gmail error" in cov and "Calendar" not in cov
 
 
 def test_lock_prevents_concurrent_runs(cfg):

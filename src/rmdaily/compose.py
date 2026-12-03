@@ -326,6 +326,8 @@ def plan_briefing(ctx: Context, flags: dict, writer: str) -> tuple[list[Block], 
                                          "last_reply": (r.get("data") or {}).get("assistant_tail", "")[:300]}
     for c in carry:
         evidence_pool[c["id"]] = {"type": "handwriting_user_stated", "text": c["text"], "label": c["label"]}
+    cal_on = any(x.enabled for x in cfg.sources if x.provider == "google_calendar")
+    llm_flags = flags if cal_on else {k: v for k, v in flags.items() if k not in ("calendar_known", "n_meetings", "heavy", "quiet", "high_stakes")}
     todo_top = _todo_top(ctx, 5)  # None when the to-do list is off: then the composer proposes priorities as before
     pri_rule = ("Priorities: return an empty list (they come from his to-do list). " if todo_top is not None else
                 "Priorities: at most 5, most important first; prefer user-stated carry-overs. ")
@@ -339,7 +341,8 @@ def plan_briefing(ctx: Context, flags: dict, writer: str) -> tuple[list[Block], 
                   "llm_work: what he worked through with his AI tools (Claude Code, Cowork, ChatGPT — name the tool), decisions made, questions left open, from the session excerpts. "
                   "open_decisions: only real unresolved decisions visible in evidence. Short lines; no exclamation marks.\n\n"
                   f"Interests: {cfg.interests}. Standing priorities: {cfg.priorities}.\n"
-                  f"Day flags: {json.dumps(flags)}\nEVIDENCE:\n{json.dumps(evidence_pool, ensure_ascii=False, default=str)[:24000]}")
+                  + ("" if cal_on else "There is no calendar connected, by choice: never mention calendars, schedules or meetings being unknown. ")
+                  + f"Day flags: {json.dumps(llm_flags)}\nEVIDENCE:\n{json.dumps(evidence_pool, ensure_ascii=False, default=str)[:24000]}")
         try:
             r = llm.run_claude(prompt, BRIEF_SCHEMA, model=cfg.model.compose_model, claude_bin=cfg.model.claude_bin,
                                workdir=cfg.state_dir / "llm-work", tools=[], max_turns=3, timeout=cfg.model.timeout_seconds)
@@ -416,6 +419,9 @@ def coverage_line(ctx: Context) -> str:
     for sid in ctx.cfg.artifacts[ctx.artifact_type].sources:
         if sid in ("handwriting", "prior"):
             continue
+        b = next((x for x in ctx.cfg.sources if x.id == sid), None)
+        if b is not None and not b.enabled:
+            continue  # switched off on purpose: not a missing source, so don't list it
         st = ctx.status(sid)
         n = len(ctx.recs(sid))
         r = ctx.fetches.get(sid)
