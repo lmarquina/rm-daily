@@ -79,19 +79,25 @@ def _poll(con, cfg, report, force, only_artifact, lookback_days):
         q += " AND id=?"
         args.append(only_artifact)
     arts = [dict(r) for r in con.execute(q, args)]
-    listings: dict[str, dict] = {}
+    listings: dict[str, dict] = {}  # one cloud call per folder (not one per document)
+    now_local = datetime.now(cfg.tz()).replace(tzinfo=None)
     for a in arts:
         folder = "/" + a["rm_folder"].strip("/")
         if folder not in listings:
-            listings[folder] = {e.id: e for e in remarkable.ls(folder)}
-        e = listings[folder].get(a["rm_doc_id"])
+            listings[folder] = remarkable.ls_times(folder)
+        stamp = listings[folder].get(a["rm_visible_name"])
         report["checked"] += 1
-        if not e:
+        if stamp is None:
             report["errors"].append(f"{a['rm_visible_name']}: not found in {folder} (moved/renamed/deleted on tablet?)")
             continue
         cur = con.execute("SELECT value FROM cursor WHERE workspace_id=? AND name=?", (cfg.workspace_id, f"doc:{a['rm_doc_id']}")).fetchone()
-        if cur and cur["value"] == e.modified and not force:
+        if cur and cur["value"] == stamp and not force:
             continue
+        try:  # minute resolution: a document touched in the last few minutes is re-checked next time
+            recent = now_local - datetime.strptime(stamp, "%Y-%m-%d %H:%M") < timedelta(minutes=3)
+        except ValueError:
+            recent = False
+        e = remarkable.Entry(a["rm_doc_id"], a["rm_visible_name"], "DocumentType", "", stamp, {})
         archive = remarkable.download(f"{folder}/{a['rm_visible_name']}", cfg.state_dir / "raw" / a["rm_doc_id"])
         doc = remarkable.parse_archive(archive)
         con.execute("INSERT OR IGNORE INTO retention (path, kind, created_at) VALUES (?,?,?)", (str(archive), "raw_archive", db.now_utc()))
@@ -120,7 +126,8 @@ def _poll(con, cfg, report, force, only_artifact, lookback_days):
                         (db.new_id("pr"), a["id"], a["rm_doc_id"], pg.rm_page_id, pg.order, pg.ink_hash, doc.doc_hash, db.now_utc(),
                          str(raw_path) if pg.rm_bytes else None, stats["strokes"], "seen", e.modified, pk))
             new += 1
-        con.execute("INSERT OR REPLACE INTO cursor VALUES (?,?,?,?)", (cfg.workspace_id, f"doc:{a['rm_doc_id']}", e.modified, db.now_utc()))
+        con.execute("INSERT OR REPLACE INTO cursor VALUES (?,?,?,?)",
+                    (cfg.workspace_id, f"doc:{a['rm_doc_id']}", "" if recent else e.modified, db.now_utc()))
         db.insert(con, "change_event", {"id": db.new_id("ce"), "workspace_id": cfg.workspace_id, "rm_doc_id": a["rm_doc_id"], "kind": "doc_modified",
                                          "detail_json": {"modified": e.modified, "archive": str(archive), "new_page_revisions": new,
                                                          "pages": [{"id": p.rm_page_id, "order": p.order, "pdf_page": p.pdf_page, "deleted": p.deleted, "ink": p.ink_hash[:12]} for p in doc.pages]},

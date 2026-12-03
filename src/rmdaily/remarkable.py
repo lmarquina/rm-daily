@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from datetime import datetime
 import os
 import shutil
 import subprocess
@@ -170,6 +172,26 @@ def ls(path: str = "/", with_ids: bool = True) -> list[Entry]:
         else:
             entries.append(Entry("", name, typ, "", "", {}))
     return entries
+
+
+_LS_LONG = re.compile(r"^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{4})\s+(\d{2}):(\d{2})\s{2}(.+?)$")
+
+
+def ls_times(path: str = "/") -> dict[str, str]:
+    """One cloud call: {document name: last-modified 'YYYY-MM-DD HH:MM' (local time, minute resolution)} for a folder.
+    Used for change detection, so polling costs one request per folder instead of one per document."""
+    out = {}
+    for line in _run(["ls", "-l", path]).splitlines():
+        m = _LS_LONG.match(line.rstrip())
+        if not m or m.group(6).endswith("/"):
+            continue  # folders end with '/'
+        mon, day, year, hh, mm, name = m.groups()
+        try:
+            stamp = datetime.strptime(f"{mon} {day} {year} {hh}:{mm}", "%b %d %Y %H:%M").strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            stamp = f"{mon} {day} {year} {hh}:{mm}"
+        out[name] = stamp
+    return out
 
 
 def _entry(d: dict) -> Entry:

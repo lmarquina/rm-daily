@@ -26,3 +26,18 @@ def test_ls_parses_plain_listing_and_stats_for_ids(monkeypatch):
     calls.clear()
     cheap = r.ls("/", with_ids=False)
     assert [e.name for e in cheap] == ["2026-11", "Morning 2026-11-29"] and calls == [["ls", "/"]]
+
+
+def test_ls_times_parses_long_listing_in_one_call(monkeypatch):
+    calls = []
+
+    def fake_run(args, cwd=None, timeout=180):
+        calls.append(args)
+        return ("Dec  2 2026  12:20  2026-12-01 Evening\n"
+                "Dec  2 2026  18:21  2026-12-02 To-do r3\n"
+                "Dec 31 0000  17:00  Archive/\n")
+
+    monkeypatch.setattr(r, "_run", fake_run)
+    out = r.ls_times("/Daily/2026-12")
+    assert out == {"2026-12-01 Evening": "2026-12-02 12:20", "2026-12-02 To-do r3": "2026-12-02 18:21"}  # folders skipped
+    assert calls == [["ls", "-l", "/Daily/2026-12"]]
