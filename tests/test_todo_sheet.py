@@ -526,11 +526,16 @@ def test_only_one_todo_sheet_stays_in_view_and_archived_ink_is_still_read(tcfg, 
     assert load(tcfg).item("td-002").status == "done"
 
 
-def test_briefing_and_workbooks_are_not_archived(tcfg, cloud):
-    generate(tcfg, "test", ["briefing"], D, at(D, 6, 40))
+def test_one_of_each_document_type_stays_in_view(tcfg, cloud):
+    generate(tcfg, "test", ["briefing", "morning"], D, at(D, 6, 40))
     publish_sheet(tcfg, cloud)
     generate(tcfg, "test", ["todo"], D, at(D, 12), regenerate=True)
-    assert not any("Briefing" in n for n, _ in cloud.moves)
+    assert not any("Briefing" in n or "Morning" in n for n, _ in cloud.moves)  # a new to-do never moves other types
+    nxt = D + timedelta(days=1)
+    generate(tcfg, "test", ["briefing", "morning"], nxt, at(nxt, 6, 40))
+    generate(tcfg, "test", ["briefing"], nxt, at(nxt, 9), regenerate=True)
+    live = sorted(d["name"] for d in cloud.docs.values() if not d["folder"].endswith("Archive"))
+    assert live == sorted([f"{nxt.isoformat()} Briefing r2", f"{nxt.isoformat()} Morning", f"{D.isoformat()} To-do r2"])
 
 
 
