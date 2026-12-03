@@ -67,6 +67,10 @@ class FakeCloud:
         d["folder"] = dest_folder.strip("/")
         self.moves.append((name, d["folder"]))
 
+    def ls_times(self, path):
+        f = path.strip("/")
+        return {d["name"]: d["modified"] for d in self.docs.values() if d["folder"] == f}
+
     def ls(self, path, with_ids=True):
         f = path.strip("/")
         return [remarkable.Entry(d["id"], d["name"], "DocumentType", f, d["modified"], {}) for d in self.docs.values() if d["folder"] == f]
@@ -98,6 +102,7 @@ def cloud(monkeypatch):
     monkeypatch.setattr(remarkable, "ls", c.ls)
     monkeypatch.setattr(remarkable, "download", c.download)
     monkeypatch.setattr(remarkable, "move", c.move)
+    monkeypatch.setattr(remarkable, "ls_times", c.ls_times)
     return c
 
 
